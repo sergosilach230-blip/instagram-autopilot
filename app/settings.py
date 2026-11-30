@@ -33,7 +33,8 @@ FIELDS = {
     "ELEVENLABS_API_KEY": ("ElevenLabs: ключ (ответы голосом)", True),
     "ELEVENLABS_VOICE_ID": ("ElevenLabs: ID вашего голоса", False),
     "TELEGRAM_BOT_TOKEN": ("Telegram: токен бота (от @BotFather)", True),
-    "TELEGRAM_ADMIN_IDS": ("Telegram: ID тех, кому можно писать боту", False),
+    "TELEGRAM_ADMIN_IDS": ("Telegram: ID хозяев бота (одобряют посты)", False),
+    "TELEGRAM_CHAT_IDS": ("Telegram: ID чатов с видео (добавляются сами)", False),
 }
 
 DEFAULTS = {
@@ -75,5 +76,19 @@ def masked() -> list[dict]:
     return out
 
 
+def _ids(key: str) -> list[int]:
+    return [int(x) for x in get(key).replace(" ", "").split(",") if x.strip().lstrip("-").isdigit()]
+
+
 def admin_ids() -> list[int]:
-    return [int(x) for x in get("TELEGRAM_ADMIN_IDS").replace(" ", "").split(",") if x.strip().lstrip("-").isdigit()]
+    return _ids("TELEGRAM_ADMIN_IDS")
+
+
+def chat_ids() -> list[int]:
+    return _ids("TELEGRAM_CHAT_IDS")
+
+
+def add_chat_id(chat_id: int) -> None:
+    ids = chat_ids()
+    if chat_id not in ids:
+        set_many({"TELEGRAM_CHAT_IDS": ",".join(str(i) for i in ids + [chat_id])})

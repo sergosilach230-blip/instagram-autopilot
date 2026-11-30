@@ -35,12 +35,13 @@ def _slots() -> list[str]:
     return cfg.get("post_slots") or ["19:00"]
 
 
-def next_free_slot() -> datetime:
+def next_free_slot(exclude_post: int | None = None) -> datetime:
     """Ближайший свободный слот, начиная с текущего часа + 30 минут"""
     tz = ZoneInfo(settings.get("TIMEZONE"))
     now = datetime.now(tz) + timedelta(minutes=30)
     taken = {datetime.fromisoformat(p["publish_at"]).astimezone(tz).replace(second=0, microsecond=0)
-             for p in db.rows("SELECT publish_at FROM posts WHERE status IN ('scheduled','publishing')")}
+             for p in db.rows("SELECT publish_at FROM posts WHERE status IN ('scheduled','publishing','pending') "
+                              "AND id != ?", (exclude_post or -1,))}
     for day in range(0, 60):
         date = (now + timedelta(days=day)).date()
         for s in sorted(_slots()):

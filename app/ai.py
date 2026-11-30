@@ -45,6 +45,25 @@ def caption(content_cfg: dict, idea: str, transcript: str = "") -> str:
     return ask(system, user, 500)
 
 
+def review_video(content_cfg: dict, frames: list, transcript: str, note: str, duration: float) -> dict:
+    """Разбор нашего видео перед публикацией: оценка, советы и готовая подпись"""
+    system = ("Ты продюсер Reels мужского салона химзавивки PERM MEN. Тебе показывают кадры видео "
+              "(первые 3 — первые 2–3 секунды). Оцени его перед публикацией. Верни ТОЛЬКО JSON: "
+              '{"score": 1-10, "verdict": "коротко: выкладывать или доработать", '
+              '"hook": "что в первые 2 секунды и цепляет ли", "tips": ["до 3 коротких советов"], '
+              '"caption": "готовая подпись"}. '
+              f"Подпись: стиль — {content_cfg.get('caption_style', '')}; ключевые слова — "
+              f"{', '.join(content_cfg.get('keywords', []))}; в конце хэштеги "
+              f"{' '.join(content_cfg.get('hashtags', []))}. Пиши по-русски, просто.")
+    text = (f"Длина: {duration:.0f} сек.\nКомментарий автора: {note or '—'}\n"
+            f"Речь в видео: {transcript[:1500] or 'нет / не распознано'}")
+    out = ask(system, images_content(frames, text) if frames else text, 1200)
+    match = re.search(r"\{.*\}", out, re.S)
+    data = json.loads(match.group(0)) if match else {}
+    data.setdefault("caption", "")
+    return data
+
+
 def restyle_theme(current: dict, request: str) -> dict:
     system = ("Ты дизайнер. Тебе дают JSON темы панели и просьбу. Верни ТОЛЬКО новый JSON "
               "с теми же ключами. Цвета — в формате #rrggbb, текст должен хорошо читаться на фоне.")

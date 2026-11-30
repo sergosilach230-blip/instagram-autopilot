@@ -130,6 +130,18 @@ def publish_now(pid: int):
     return {"ok": True}
 
 
+@app.post("/api/posts/{pid}/approve", dependencies=[Depends(auth)])
+def approve(pid: int):
+    posts = db.rows("SELECT * FROM posts WHERE id=? AND status='pending'", (pid,))
+    if not posts:
+        raise HTTPException(404, "Нет такого поста на одобрении")
+    when = datetime.fromisoformat(posts[0]["publish_at"])
+    if when <= datetime.now(ZoneInfo("UTC")):
+        when = content.next_free_slot(exclude_post=pid)
+    db.execute("UPDATE posts SET status='scheduled', publish_at=? WHERE id=?", (when.isoformat(), pid))
+    return {"ok": True}
+
+
 @app.delete("/api/posts/{pid}", dependencies=[Depends(auth)])
 def delete_post(pid: int):
     posts = db.rows("SELECT * FROM posts WHERE id=?", (pid,))

@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import httpx
-from . import analytics, content, db, media_tools, publisher, references, settings, voice
+from . import ai, analytics, content, db, media_tools, publisher, references, settings, voice
 
 log = logging.getLogger("telegram")
 MAX_BOT_FILE = 20 * 1024 * 1024  # Telegram отдаёт ботам файлы до 20 МБ
@@ -15,7 +15,9 @@ URL_RE = re.compile(r"https?://\S+")
 
 HELP = """👋 Я автопилот Instagram PERM MEN.
 
-🎬 Пришлите готовое видео (или фото) — напишу подпись с ключевыми словами и поставлю в план на лучшее время. Можно добавить подпись к видео — это будет идея для текста.
+🎬 Пришлите готовое видео (или фото) — сюда или в чат, куда меня добавили. Я разберу его, напишу подпись с ключевыми словами, подберу время и спрошу у хозяина в личке: выкладывать или нет. Без одобрения ничего не публикую.
+
+👥 Добавьте меня в чат с видео. Чтобы я видел все сообщения, в @BotFather: /setprivacy → выберите меня → Disable.
 
 🔎 Референс: пришлите чужое видео с подписью «реф» (или ссылку + описание) — разберу, почему оно зашло, и дам идеи для нас.
 
@@ -70,7 +72,41 @@ def _fmt_time(iso: str) -> str:
 
 
 # ---------- Обработка ----------
-def handle_media(chat_id: int, file_id: str, size: int, kind: str, note: str) -> None:
+WAITING_CAPTION: dict[int, int] = {}  # user_id -> post_id, ждём новую подпись
+
+
+def _approval_buttons(pid: int) -> list:
+    return [[{"text": "✅ Выложить по плану", "callback_data": f"ok:{pid}"},
+             {"text": "🚀 Сейчас", "callback_data": f"pub:{pid}"}],
+            [{"text": "✏️ Подпись", "callback_data": f"edit:{pid}"},
+             {"text": "❌ Не выкладывать", "callback_data": f"del:{pid}"}]]
+
+
+def _review(path: Path, kind: str, note: str) -> tuple[str, str]:
+    """Возвращает (текст разбора, подпись)"""
+    cfg = content.load()
+    transcript = ""
+    if kind == "video" and voice.can_transcribe():
+        audio = media_tools.extract_audio(path)
+        if audio:
+            try:
+                transcript = voice.transcribe(audio)
+            except Exception:
+                pass
+    if ai.available():
+        try:
+            frames = media_tools.frames(path) if kind == "video" else [path]
+            r = ai.review_video(cfg, frames, transcript, note, media_tools.duration(path) if kind == "video" else 0)
+            tips = "\n".join(f"• {t}" for t in r.get("tips", [])[:3])
+            text = (f"⭐️ Оценка: {r.get('score', '?')}/10 — {r.get('verdict', '')}\n"
+                    f"🎣 Начало: {r.get('hook', '')}\n{tips}").strip()
+            return text, r.get("caption") or content.make_caption(note, transcript)
+        except Exception as e:
+            log.error("Разбор не удался: %s", e)
+    return "", content.make_caption(note, transcript)
+
+
+def handle_media(chat_id: int, file_id: str, size: int, kind: str, note: str, author: str = "") -> None:
     is_ref = note.lower().startswith(("реф", "ref", "референс"))
     try:
         suffix = ".mp4" if kind == "video" else ".jpg"
@@ -83,25 +119,25 @@ def handle_media(chat_id: int, file_id: str, size: int, kind: str, note: str) ->
             send(chat_id, "🔎 Разбор референса:\n\n" + analysis)
             return
 
-        send(chat_id, "✍️ Пишу подпись и подбираю время…")
-        transcript = ""
-        if kind == "video" and voice.can_transcribe():
-            audio = media_tools.extract_audio(path)
-            if audio:
-                try:
-                    transcript = voice.transcribe(audio)
-                except Exception:
-                    pass
-        caption = content.make_caption(note, transcript)
+        send(chat_id, "👀 Смотрю видео, разбираю и пишу подпись…")
+        review, caption = _review(path, kind, note)
         when = content.next_free_slot()
         mtype = content.load().get("default_media_type", "REELS") if kind == "video" else "IMAGE"
-        pid = db.execute("INSERT INTO posts(media_file, media_type, caption, publish_at, source) "
-                         "VALUES(?,?,?,?, 'telegram')", (path.name, mtype, caption, when.isoformat()))
-        send(chat_id, f"✅ В плане на {when.strftime('%d.%m в %H:%M')}\n\n{caption}",
-             [[{"text": "🚀 Опубликовать сейчас", "callback_data": f"pub:{pid}"},
-               {"text": "🗑 Удалить", "callback_data": f"del:{pid}"}]])
+        pid = db.execute("INSERT INTO posts(media_file, media_type, caption, publish_at, status, source) "
+                         "VALUES(?,?,?,?, 'pending', 'telegram')", (path.name, mtype, caption, when.isoformat()))
+        if chat_id not in settings.admin_ids():
+            send(chat_id, "✅ Видео разобрано и отправлено на одобрение.")
+        ask_approval(pid, review, author)
     except Exception as e:
         send(chat_id, f"⚠️ {e}")
+
+
+def ask_approval(pid: int, review: str = "", author: str = "") -> None:
+    p = db.rows("SELECT * FROM posts WHERE id=?", (pid,))[0]
+    head = f"🎬 Новое видео{(' от ' + author) if author else ''}\n\n"
+    body = (review + "\n\n" if review else "") + f"📝 Подпись:\n{p['caption']}\n\n⏰ Предлагаю: {_fmt_time(p['publish_at'])}\nВыкладываем?"
+    for cid in settings.admin_ids():
+        send(cid, head + body, _approval_buttons(pid))
 
 
 def handle_text(chat_id: int, text: str) -> None:
@@ -109,8 +145,8 @@ def handle_text(chat_id: int, text: str) -> None:
     if cmd in ("/start", "/help"):
         send(chat_id, HELP)
     elif cmd == "/plan":
-        posts = db.rows("SELECT * FROM posts WHERE status IN ('scheduled','publishing') ORDER BY publish_at")
-        send(chat_id, "🗓 План:\n" + "\n".join(f"• {_fmt_time(p['publish_at'])} — {p['caption'][:50]}"
+        posts = db.rows("SELECT * FROM posts WHERE status IN ('scheduled','publishing','pending') ORDER BY publish_at")
+        send(chat_id, "🗓 План:\n" + "\n".join(f"• {_fmt_time(p['publish_at'])} {'⏳' if p['status'] == 'pending' else '✅'} {p['caption'][:50]}"
                                                for p in posts) if posts else "План пуст. Пришлите видео 🎬")
     elif cmd == "/report":
         threading.Thread(target=lambda: (analytics.sync(), send(chat_id, analytics.report_text(1)))).start()
@@ -149,13 +185,26 @@ def handle_callback(cb: dict) -> None:
     posts = db.rows("SELECT * FROM posts WHERE id=?", (int(pid),)) if pid.isdigit() else []
     if not posts:
         return send(chat_id, "Пост не найден")
-    if action == "pub":
+    p = posts[0]
+    if p["status"] == "published":
+        return send(chat_id, "Этот пост уже опубликован")
+    if action == "ok":
+        from datetime import datetime, timezone
+        when = datetime.fromisoformat(p["publish_at"])
+        if when <= datetime.now(timezone.utc):
+            when = content.next_free_slot(exclude_post=p["id"])
+        db.execute("UPDATE posts SET status='scheduled', publish_at=? WHERE id=?", (when.isoformat(), p["id"]))
+        send(chat_id, f"✅ Одобрено. Выйдет {_fmt_time(when.isoformat())}")
+    elif action == "pub":
         send(chat_id, "🚀 Публикую…")
-        threading.Thread(target=publisher.publish_post, args=[posts[0]]).start()
-    elif action == "del" and posts[0]["status"] != "published":
-        (settings.MEDIA_DIR / posts[0]["media_file"]).unlink(missing_ok=True)
-        db.execute("DELETE FROM posts WHERE id=?", (posts[0]["id"],))
-        send(chat_id, "🗑 Удалено из плана")
+        threading.Thread(target=publisher.publish_post, args=[p]).start()
+    elif action == "edit":
+        WAITING_CAPTION[cb["from"]["id"]] = p["id"]
+        send(chat_id, "✏️ Пришлите новую подпись одним сообщением.")
+    elif action == "del":
+        (settings.MEDIA_DIR / p["media_file"]).unlink(missing_ok=True)
+        db.execute("DELETE FROM posts WHERE id=?", (p["id"],))
+        send(chat_id, "❌ Не выкладываем, удалено")
 
 
 def handle_update(u: dict) -> None:
@@ -163,27 +212,55 @@ def handle_update(u: dict) -> None:
         if u["callback_query"]["from"]["id"] in settings.admin_ids():
             handle_callback(u["callback_query"])
         return
+    if "my_chat_member" in u:  # бота добавили в чат
+        ev = u["my_chat_member"]
+        if ev["new_chat_member"]["status"] in ("member", "administrator") and ev["from"]["id"] in settings.admin_ids():
+            settings.add_chat_id(ev["chat"]["id"])
+            send(ev["chat"]["id"], "👋 Я буду смотреть видео в этом чате, разбирать их и спрашивать хозяина, "
+                                   "выкладывать ли. Видео с подписью «реф» разберу как референс.")
+        return
     m = u.get("message") or {}
-    if not m:
+    if not m or "from" not in m:
         return
     chat_id, user_id = m["chat"]["id"], m["from"]["id"]
+    is_group = m["chat"].get("type") in ("group", "supergroup")
     text = m.get("text") or m.get("caption") or ""
     admins = settings.admin_ids()
-    if not admins and text.startswith("/start"):  # первый, кто написал /start, становится хозяином
-        settings.set_many({"TELEGRAM_ADMIN_IDS": str(user_id)})
-        admins = [user_id]
-    if user_id not in admins:
-        return send(chat_id, f"Нет доступа. Ваш ID: {user_id} — добавьте его в настройках панели.")
 
+    if is_group:
+        if text.startswith("/start") and user_id in admins:
+            settings.add_chat_id(chat_id)
+            return send(chat_id, "👋 Подключился к этому чату. Кидайте видео — разберу и спрошу хозяина.")
+        if chat_id not in settings.chat_ids():
+            return  # чужой чат — молчим
+    else:
+        if not admins and text.startswith("/start"):  # первый, кто написал /start, становится хозяином
+            settings.set_many({"TELEGRAM_ADMIN_IDS": str(user_id)})
+            admins = [user_id]
+        if user_id not in admins:
+            return send(chat_id, f"Нет доступа. Ваш ID: {user_id} — добавьте его в настройках панели.")
+        if user_id in WAITING_CAPTION and m.get("text") and not text.startswith("/"):
+            pid = WAITING_CAPTION.pop(user_id)
+            db.execute("UPDATE posts SET caption=? WHERE id=?", (text, pid))
+            return ask_approval(pid, "✏️ Подпись обновлена.")
+
+    author = m["from"].get("first_name", "") if is_group else ""
+    media = None
     if m.get("video"):
-        v = m["video"]
-        threading.Thread(target=handle_media, args=(chat_id, v["file_id"], v.get("file_size", 0), "video", text)).start()
+        media = (m["video"], "video")
     elif m.get("document", {}).get("mime_type", "").startswith("video"):
-        d = m["document"]
-        threading.Thread(target=handle_media, args=(chat_id, d["file_id"], d.get("file_size", 0), "video", text)).start()
-    elif m.get("photo"):
-        p = m["photo"][-1]
-        threading.Thread(target=handle_media, args=(chat_id, p["file_id"], p.get("file_size", 0), "photo", text)).start()
+        media = (m["document"], "video")
+    elif m.get("photo") and not is_group:
+        media = (m["photo"][-1], "photo")
+    if media:
+        f, kind = media
+        threading.Thread(target=handle_media,
+                         args=(chat_id, f["file_id"], f.get("file_size", 0), kind, text, author)).start()
+    elif is_group:
+        if URL_RE.search(text) and text.lower().startswith(("реф", "ref")):
+            handle_text(chat_id, text)
+        elif text.startswith("/"):
+            handle_text(chat_id, text.split("@")[0] + text[len(text.split()[0]):] if text else text)
     else:
         handle_text(chat_id, text)
 
@@ -200,7 +277,8 @@ def run_forever() -> None:
             time.sleep(15)
             continue
         try:
-            for u in _api("getUpdates", json={"offset": offset, "timeout": 50}):
+            for u in _api("getUpdates", json={"offset": offset, "timeout": 50,
+                                                "allowed_updates": ["message", "callback_query", "my_chat_member"]}):
                 offset = u["update_id"] + 1
                 try:
                     handle_update(u)

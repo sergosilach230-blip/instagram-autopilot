@@ -5,7 +5,7 @@ let THEME = null;
 let RULES = null;
 
 const COLOR_NAMES = { bg: "Фон", card: "Карточки", text: "Текст", muted: "Подписи", accent: "Акцент", danger: "Удаление" };
-const STATUS_RU = { scheduled: "Запланирован", publishing: "Публикуется…", published: "Опубликован", error: "Ошибка" };
+const STATUS_RU = { pending: "⏳ Ждёт одобрения", scheduled: "Запланирован", publishing: "Публикуется…", published: "Опубликован", error: "Ошибка" };
 const TYPE_RU = { IMAGE: "Фото", REELS: "Reels", STORIES: "Сторис" };
 
 function toast(text) {
@@ -84,6 +84,7 @@ async function loadPosts() {
       <p class="st-${p.status}">${STATUS_RU[p.status]}</p>
       ${p.error ? `<p class="muted">${esc(p.error)}</p>` : ""}
       <p class="muted">${esc(p.caption).slice(0, 90)}</p>
+      ${p.status === "pending" ? `<button class="small" onclick="approvePost(${p.id})">Одобрить</button>` : ""}
       ${p.status !== "published" ? `<button class="small" onclick="publishNow(${p.id})">Сейчас</button>` : ""}
       <button class="small danger" onclick="delPost(${p.id})">Удалить</button>
     </div></div>`;
@@ -109,6 +110,7 @@ async function bestSlot() {
   $("when").value = r.at;
   toast("Поставил на " + r.at.replace("T", " "));
 }
+async function approvePost(id) { await api(`/api/posts/${id}/approve`, { method: "POST" }); toast("Одобрено"); loadPosts(); }
 async function publishNow(id) { await api(`/api/posts/${id}/publish-now`, { method: "POST" }); toast("Публикую…"); setTimeout(loadPosts, 3000); }
 async function delPost(id) { if (confirm("Удалить пост из плана?")) { await api(`/api/posts/${id}`, { method: "DELETE" }); loadPosts(); } }
 
