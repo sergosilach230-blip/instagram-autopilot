@@ -278,6 +278,18 @@ def get_analytics(days: int = 30, account_id: int = 0, u: dict = Depends(who)):
     return analytics.summary(days, _scope(u, account_id))
 
 
+@app.post("/api/dm/learn", dependencies=[Depends(auth)])
+def dm_learn_start():
+    from . import dm_learn
+    return dm_learn.start()
+
+
+@app.get("/api/dm/learn", dependencies=[Depends(auth)])
+def dm_learn_status():
+    from . import dm_learn
+    return dm_learn.STATUS
+
+
 @app.post("/api/analytics/sync", dependencies=[Depends(auth)])
 def sync_analytics():
     try:

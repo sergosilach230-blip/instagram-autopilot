@@ -126,6 +126,7 @@ function renderRules() {
 }
 function collectRules() {
   RULES.rules = RULES.rules.map((r, i) => ({
+    ...r,
     keywords: document.querySelector(`[data-kw="${i}"]`).value.split(",").map((s) => s.trim()).filter(Boolean),
     reply: document.querySelector(`[data-rp="${i}"]`).value,
   }));
@@ -162,6 +163,20 @@ async function testReply() {
   $("test-out").textContent = r.reply ? `(${src}, ${how}) ${r.reply}` : `Бот не ответит (${src})`;
   if (r.audio) { $("test-audio").src = r.audio; $("test-audio").classList.remove("hidden"); }
   else { $("test-audio").classList.add("hidden"); }
+}
+async function learnDM() {
+  if (!confirm("Изучить переписки всех страниц? ИИ один раз прочитает диалоги и ваши голосовые и настроит ответы вашими словами. Старые ответы сохранятся в резервную копию.")) return;
+  await api("/api/dm/learn", { method: "POST" });
+  const box = $("learn-out");
+  const poll = async () => {
+    const s = await api("/api/dm/learn");
+    if (s.state === "running") { box.textContent = "⏳ " + s.step; return setTimeout(poll, 3000); }
+    if (s.state === "error") { box.textContent = "❌ " + s.error; return; }
+    const r = s.result || {};
+    box.textContent = `✅ Изучил ${r.dialogs} переписок. Новых ответов: ${r.rules}, ваших голосовых: ${r.voices}.\nТемы: ${(r.topics || []).join(", ")}\n\nСтиль: ${r.style || ""}`;
+    loadRules();
+  };
+  poll();
 }
 async function loadMessages() {
   const m = await api("/api/messages");

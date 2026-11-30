@@ -4,3 +4,4 @@ data/*
 media/*
 !media/.gitkeep
 __pycache__/
+config/replies.backup-*

@@ -48,6 +48,8 @@ def choose_reply_key(sender: str, text: str, is_voice: bool = False, acc: dict |
         return "", "skipped", ""
     low = text.lower()
     for i, rule in enumerate(cfg.get("rules", [])):
+        if rule.get("greeting") and len(low) > 40:  # приветствие — только на короткие «здравствуйте»
+            continue
         if any(k.lower() in low for k in rule.get("keywords", []) if k):
             return rule["reply"], "rule", f"rule:{i}"
     if cfg.get("ai_enabled") and ai.available() and text:
