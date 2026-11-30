@@ -4,8 +4,25 @@ from contextlib import contextmanager
 from .settings import DB_PATH
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS accounts (          -- страницы Instagram
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,                          -- например perm.men
+    ig_user_id TEXT DEFAULT '',
+    token TEXT DEFAULT '',
+    topic TEXT DEFAULT '',                       -- о чём страница (для подбора видео)
+    keywords TEXT DEFAULT '',                    -- через запятую
+    hashtags TEXT DEFAULT '',                    -- через пробел
+    caption_style TEXT DEFAULT '',
+    window_start TEXT DEFAULT '09:00',           -- окно публикаций
+    window_end TEXT DEFAULT '22:00',
+    interval_min INTEGER DEFAULT 60,             -- шаг слотов
+    enabled INTEGER DEFAULT 1,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER,
+    draft_id INTEGER,
     media_file TEXT NOT NULL,
     media_type TEXT NOT NULL,          -- IMAGE | REELS | STORIES
     caption TEXT DEFAULT '',
@@ -13,21 +30,38 @@ CREATE TABLE IF NOT EXISTS posts (
     status TEXT DEFAULT 'scheduled',   -- scheduled | publishing | published | error
     error TEXT DEFAULT '',
     ig_media_id TEXT DEFAULT '',
-    source TEXT DEFAULT 'panel',       -- panel | telegram
+    source TEXT DEFAULT 'panel',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS drafts (            -- видео из Telegram, ждут решения хозяина
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    media_file TEXT NOT NULL,
+    kind TEXT DEFAULT 'video',
+    note TEXT DEFAULT '',
+    author TEXT DEFAULT '',
+    review TEXT DEFAULT '{}',          -- JSON разбора
+    selected TEXT DEFAULT '',          -- id страниц через запятую
+    status TEXT DEFAULT 'pending',     -- pending | approved | rejected
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS draft_msgs (
+    chat_id INTEGER, message_id INTEGER, draft_id INTEGER,
+    PRIMARY KEY (chat_id, message_id)
 );
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER,
     sender_id TEXT NOT NULL,
     text TEXT DEFAULT '',
     reply TEXT DEFAULT '',
-    source TEXT DEFAULT '',            -- rule | ai | default | skipped | error
-    voice INTEGER DEFAULT 0,           -- 1 = клиент прислал голосовое
-    voice_reply INTEGER DEFAULT 0,     -- 1 = ответили голосом
+    source TEXT DEFAULT '',
+    voice INTEGER DEFAULT 0,
+    voice_reply INTEGER DEFAULT 0,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS media_stats (
     media_id TEXT PRIMARY KEY,
+    account_id INTEGER,
     caption TEXT, media_type TEXT, permalink TEXT, timestamp TEXT,
     views INTEGER DEFAULT 0, reach INTEGER DEFAULT 0, likes INTEGER DEFAULT 0,
     comments INTEGER DEFAULT 0, saved INTEGER DEFAULT 0, shares INTEGER DEFAULT 0,
@@ -36,17 +70,23 @@ CREATE TABLE IF NOT EXISTS media_stats (
 );
 CREATE TABLE IF NOT EXISTS refs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    source TEXT DEFAULT '',            -- ссылка или имя файла
+    source TEXT DEFAULT '',
     note TEXT DEFAULT '',
     analysis TEXT DEFAULT '',
+    pages TEXT DEFAULT '',             -- каким нашим страницам подходит
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 """
 
 MIGRATIONS = [
     "ALTER TABLE posts ADD COLUMN source TEXT DEFAULT 'panel'",
+    "ALTER TABLE posts ADD COLUMN account_id INTEGER",
+    "ALTER TABLE posts ADD COLUMN draft_id INTEGER",
     "ALTER TABLE messages ADD COLUMN voice INTEGER DEFAULT 0",
     "ALTER TABLE messages ADD COLUMN voice_reply INTEGER DEFAULT 0",
+    "ALTER TABLE messages ADD COLUMN account_id INTEGER",
+    "ALTER TABLE media_stats ADD COLUMN account_id INTEGER",
+    "ALTER TABLE refs ADD COLUMN pages TEXT DEFAULT ''",
 ]
 
 
@@ -64,7 +104,7 @@ def conn():
 def init():
     with conn() as c:
         c.executescript(SCHEMA)
-        for m in MIGRATIONS:  # для баз, созданных прошлой версией
+        for m in MIGRATIONS:
             try:
                 c.execute(m)
             except sqlite3.OperationalError:
@@ -74,6 +114,11 @@ def init():
 def rows(sql, args=()):
     with conn() as c:
         return [dict(r) for r in c.execute(sql, args).fetchall()]
+
+
+def one(sql, args=()):
+    r = rows(sql, args)
+    return r[0] if r else None
 
 
 def execute(sql, args=()):

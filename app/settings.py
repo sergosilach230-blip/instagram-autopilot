@@ -19,8 +19,6 @@ for d in (MEDIA_DIR, DATA_DIR, MEDIA_DIR / "voice"):
 
 # Название, подсказка, секретное ли (секретные не показываем целиком)
 FIELDS = {
-    "IG_USER_ID": ("Instagram: ID аккаунта", False),
-    "IG_ACCESS_TOKEN": ("Instagram: токен доступа", True),
     "APP_SECRET": ("Meta: секрет приложения (App Secret)", True),
     "WEBHOOK_VERIFY_TOKEN": ("Meta: Verify token для вебхука", False),
     "GRAPH_VERSION": ("Версия API Instagram", False),

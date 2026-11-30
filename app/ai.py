@@ -45,23 +45,42 @@ def caption(content_cfg: dict, idea: str, transcript: str = "") -> str:
     return ask(system, user, 500)
 
 
-def review_video(content_cfg: dict, frames: list, transcript: str, note: str, duration: float) -> dict:
-    """Разбор нашего видео перед публикацией: оценка, советы и готовая подпись"""
-    system = ("Ты продюсер Reels мужского салона химзавивки PERM MEN. Тебе показывают кадры видео "
-              "(первые 3 — первые 2–3 секунды). Оцени его перед публикацией. Верни ТОЛЬКО JSON: "
-              '{"score": 1-10, "verdict": "коротко: выкладывать или доработать", '
-              '"hook": "что в первые 2 секунды и цепляет ли", "tips": ["до 3 коротких советов"], '
-              '"caption": "готовая подпись"}. '
-              f"Подпись: стиль — {content_cfg.get('caption_style', '')}; ключевые слова — "
-              f"{', '.join(content_cfg.get('keywords', []))}; в конце хэштеги "
-              f"{' '.join(content_cfg.get('hashtags', []))}. Пиши по-русски, просто.")
-    text = (f"Длина: {duration:.0f} сек.\nКомментарий автора: {note or '—'}\n"
-            f"Речь в видео: {transcript[:1500] or 'нет / не распознано'}")
-    out = ask(system, images_content(frames, text) if frames else text, 1200)
+def _json(out: str) -> dict:
     match = re.search(r"\{.*\}", out, re.S)
-    data = json.loads(match.group(0)) if match else {}
-    data.setdefault("caption", "")
-    return data
+    return json.loads(match.group(0)) if match else {}
+
+
+def review_for_pages(pages: list[dict], frames: list, transcript: str, note: str, duration: float,
+                     refs: list[dict]) -> dict:
+    """Разбор нашего видео: оценка, сравнение с референсами (похожими чужими страницами),
+    какие наши страницы подходят и готовая подпись для каждой."""
+    pages_txt = "\n".join(
+        f"- id={p['id']} «{p['name']}»: тема — {p.get('topic') or '—'}; ключевые слова — {p.get('keywords') or '—'}; "
+        f"хэштеги — {p.get('hashtags') or '—'}; стиль — {p.get('caption_style') or '—'}" for p in pages)
+    refs_txt = "\n---\n".join((r.get("note", "") + ": " + r.get("analysis", ""))[:600] for r in refs) or "нет"
+    system = ("Ты продюсер Reels. Мы ведём несколько страниц Instagram. Тебе показывают кадры нашего видео "
+              "(первые 3 — первые 2–3 секунды). Сделай: 1) оценку; 2) сравнение с референсами — чужими "
+              "похожими страницами (что у них сильнее, что у нас); 3) для КАЖДОЙ нашей страницы — насколько "
+              "видео подходит (0–10) и готовую подпись под её стиль, ключевые слова и хэштеги. "
+              "Верни ТОЛЬКО JSON: {\"score\": 1-10, \"verdict\": \"коротко\", \"hook\": \"про первые 2 сек\", "
+              "\"compare\": \"1–2 предложения сравнения с референсами\", \"tips\": [\"до 3 советов\"], "
+              "\"pages\": [{\"id\": 1, \"fit\": 0-10, \"why\": \"кратко\", \"caption\": \"подпись\"}]}. "
+              "По-русски, просто.")
+    text = (f"Наши страницы:\n{pages_txt}\n\nРеференсы (чужие похожие видео):\n{refs_txt}\n\n"
+            f"Длина: {duration:.0f} сек.\nКомментарий автора: {note or '—'}\n"
+            f"Речь в видео: {transcript[:1500] or 'нет / не распознано'}")
+    return _json(ask(system, images_content(frames, text) if frames else text, 2500))
+
+
+def parse_request(text: str, page_names: list[str]) -> dict:
+    """Разбирает просьбу вида «сторис на perm.men с 18 до 20» в JSON"""
+    system = ("Разбери просьбу о публикации в Instagram. Верни ТОЛЬКО JSON: "
+              "{\"action\": \"story|feed|window|reject|other\", \"pages\": [имена из списка или \"all\"], "
+              "\"from\": \"HH:MM или null\", \"to\": \"HH:MM или null\", \"every_min\": число или null, "
+              "\"day\": \"today|tomorrow|YYYY-MM-DD|null\"}. "
+              "window — если просят ПОМЕНЯТЬ постоянное окно/расписание страницы. reject — не выкладывать. "
+              f"Наши страницы: {', '.join(page_names)}")
+    return _json(ask(system, text, 300))
 
 
 def restyle_theme(current: dict, request: str) -> dict:

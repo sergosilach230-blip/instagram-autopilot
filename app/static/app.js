@@ -80,7 +80,7 @@ async function loadPosts() {
       ? `<video src="/media/${p.media_file}" muted></video>` : `<img src="/media/${p.media_file}">`;
     const when = new Date(p.publish_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
     return `<div class="card post">${media}<div class="info">
-      <p><b>${TYPE_RU[p.media_type]}</b> · ${when}</p>
+      <p><b>${TYPE_RU[p.media_type]}</b> · ${when}${p.account_name ? " · " + esc(p.account_name) : ""}</p>
       <p class="st-${p.status}">${STATUS_RU[p.status]}</p>
       ${p.error ? `<p class="muted">${esc(p.error)}</p>` : ""}
       <p class="muted">${esc(p.caption).slice(0, 90)}</p>
@@ -99,6 +99,7 @@ async function addPost() {
   fd.append("media_type", $("mtype").value);
   fd.append("publish_at", $("when").value);
   fd.append("auto_caption", $("auto-caption").checked ? "1" : "");
+  fd.append("account_id", $("acc").value || "0");
   if ($("auto-caption").checked) toast("ИИ пишет подпись…");
   await api("/api/posts", { method: "POST", body: fd });
   $("file").value = ""; $("caption").value = "";
@@ -106,7 +107,7 @@ async function addPost() {
   loadPosts();
 }
 async function bestSlot() {
-  const r = await api("/api/next-slot");
+  const r = await api(`/api/next-slot?account_id=${$("acc").value || 0}&media_type=${$("mtype").value}`);
   $("when").value = r.at;
   toast("Поставил на " + r.at.replace("T", " "));
 }
@@ -166,7 +167,7 @@ async function loadMessages() {
 // ---------- Аналитика ----------
 const num = (n) => (n || 0).toLocaleString("ru-RU");
 async function loadStats() {
-  const s = await api("/api/analytics");
+  const s = await api(`/api/analytics?account_id=${$("stats-acc").value || 0}`);
   const t = s.totals;
   $("kpis").innerHTML = [["Видео", s.posts], ["Просмотры", t.views], ["Лайки", t.likes],
     ["Сохранения", t.saved], ["Репосты", t.shares], ["Коммент.", t.comments]]
@@ -192,7 +193,7 @@ let SETTINGS = null;
 async function loadSettings() {
   SETTINGS = await api("/api/settings");
   const st = await api("/api/status");
-  $("checks").innerHTML = [[st.instagram_connected, "Instagram"], [st.ai_available, "ИИ (Claude)"],
+  $("checks").innerHTML = [[st.instagram_connected, `Instagram (подключено страниц: ${st.pages_connected} из ${st.pages})`], [st.ai_available, "ИИ (Claude)"],
     [st.telegram, "Telegram-бот"], [st.voice_in, "Распознавание голосовых"], [st.voice_out, "Ответы голосом"]]
     .map(([ok, n]) => `<div>${ok ? "✅" : "⚪️"} ${n}</div>`).join("");
   $("fields").innerHTML = SETTINGS.fields.map((f) => `<label class="muted">${esc(f.label)}</label>
@@ -225,13 +226,49 @@ async function saveSettings() {
   loadSettings(); start();
 }
 
+// ---------- Страницы ----------
+let ACCS = [];
+const PAGE_FIELDS = [["name", "Название (например perm.men)"], ["ig_user_id", "Instagram ID"], ["token", "Токен доступа"],
+  ["topic", "О чём страница (для подбора видео)"], ["keywords", "Ключевые слова (через запятую)"],
+  ["hashtags", "Хэштеги (через пробел)"], ["caption_style", "Стиль подписей"]];
+async function loadAccounts() {
+  ACCS = await api("/api/accounts");
+  const opts = ACCS.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("");
+  $("acc").innerHTML = opts || `<option value="0">— сначала добавьте страницу в ⚙︎ —</option>`;
+  $("stats-acc").innerHTML = `<option value="0">Все страницы</option>` + opts;
+}
+function renderPages() {
+  $("pages").innerHTML = ACCS.map((a, i) => `<details class="rule" ${a.id ? "" : "open"}>
+    <summary><b>${esc(a.name || "Новая страница")}</b> ${a.token ? "✅" : "⚪️"} · ${a.window_start}–${a.window_end}, шаг ${a.interval_min} мин</summary>
+    ${PAGE_FIELDS.map(([k, l]) => `<label class="muted">${l}</label><input data-p="${i}" data-k="${k}" value="${esc(a[k] ?? "")}">`).join("")}
+    <div class="colors">
+      <div><label class="muted">Окно с</label><input type="time" data-p="${i}" data-k="window_start" value="${a.window_start}"></div>
+      <div><label class="muted">до</label><input type="time" data-p="${i}" data-k="window_end" value="${a.window_end}"></div>
+    </div>
+    <label class="muted">Шаг (минут между публикациями)</label><input type="number" min="5" data-p="${i}" data-k="interval_min" value="${a.interval_min}">
+    <label class="row"><input type="checkbox" data-p="${i}" data-k="enabled" ${a.enabled ? "checked" : ""}> Включена</label>
+    <button class="small" onclick="savePage(${i})">Сохранить</button>
+    ${a.id ? `<button class="small danger" onclick="delPage(${a.id})">Удалить</button>` : ""}
+  </details>`).join("") || `<p class="muted">Страниц пока нет.</p>`;
+}
+function addPage() { ACCS.push({ name: "", window_start: "09:00", window_end: "22:00", interval_min: 60, enabled: 1 }); renderPages(); }
+async function savePage(i) {
+  const a = { id: ACCS[i].id };
+  document.querySelectorAll(`[data-p="${i}"]`).forEach((el) => (a[el.dataset.k] = el.type === "checkbox" ? (el.checked ? 1 : 0) : el.value));
+  a.interval_min = parseInt(a.interval_min) || 60;
+  await api("/api/accounts", json("PUT", a));
+  toast("Страница сохранена");
+  await loadAccounts(); renderPages(); start();
+}
+async function delPage(id) { if (confirm("Удалить страницу?")) { await api(`/api/accounts/${id}`, { method: "DELETE" }); await loadAccounts(); renderPages(); } }
+
 // ---------- Навигация и вход ----------
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("active", x === b));
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== `tab-${b.dataset.tab}`));
   if (b.dataset.tab === "dm") loadMessages();
   if (b.dataset.tab === "stats") loadStats();
-  if (b.dataset.tab === "settings") loadSettings();
+  if (b.dataset.tab === "settings") { loadSettings(); loadAccounts().then(renderPages); }
 }));
 function showLogin() { $("login").classList.remove("hidden"); $("app").classList.add("hidden"); }
 async function login() {
@@ -242,11 +279,11 @@ async function login() {
 async function start() {
   try {
     const s = await api("/api/status");
-    $("status").textContent = s.instagram_connected ? "● Instagram подключён" : "○ Instagram не подключён";
+    $("status").textContent = s.pages ? `● Страниц: ${s.pages_connected}/${s.pages}` : "○ Instagram не подключён";
     $("status").onclick = () => document.querySelector('nav button[data-tab="settings"]').click();
     $("login").classList.add("hidden");
     $("app").classList.remove("hidden");
-    loadPosts(); loadRules();
+    loadAccounts(); loadPosts(); loadRules();
   } catch (e) {}
 }
 const d = new Date(Date.now() + 3600e3);

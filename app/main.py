@@ -11,7 +11,7 @@ from fastapi import (BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTP
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import ai, analytics, content, db, dm, instagram, publisher, settings, telegram_bot, voice
+from . import accounts, ai, analytics, content, db, dm, instagram, publisher, settings, telegram_bot, voice
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
 THEME_FILE = settings.CONFIG_DIR / "theme.json"
@@ -58,10 +58,10 @@ def schedule_reports():
 @app.on_event("startup")
 def startup():
     db.init()
+    accounts.migrate_from_settings()
     scheduler.add_job(_safe(publisher.publish_due), "interval", minutes=1, id="publish", max_instances=1)
     scheduler.add_job(_safe(analytics.sync), "interval", hours=3, id="sync")
-    scheduler.add_job(_safe(lambda: instagram.connected() and instagram.refresh_token()),
-                      "interval", days=7, id="token")
+    scheduler.add_job(_safe(instagram.refresh_tokens), "interval", days=7, id="token")
     schedule_reports()
     scheduler.start()
     telegram_bot.start()
@@ -84,7 +84,10 @@ def index():
 
 @app.get("/api/status", dependencies=[Depends(auth)])
 def status():
-    return {"instagram_connected": instagram.connected(), "ai_available": ai.available(),
+    accs = accounts.all_(True)
+    return {"instagram_connected": any(instagram.connected(a) for a in accs),
+            "pages": len(accs), "pages_connected": sum(instagram.connected(a) for a in accs),
+            "ai_available": ai.available(),
             "voice_in": voice.can_transcribe(), "voice_out": voice.can_speak(),
             "telegram": bool(settings.get("TELEGRAM_BOT_TOKEN")), "timezone": settings.get("TIMEZONE")}
 
@@ -92,18 +95,40 @@ def status():
 # ---------- Публикации ----------
 @app.get("/api/posts", dependencies=[Depends(auth)])
 def list_posts():
-    return db.rows("SELECT * FROM posts ORDER BY publish_at DESC")
+    return db.rows("SELECT p.*, a.name AS account_name FROM posts p LEFT JOIN accounts a ON a.id=p.account_id "
+                   "ORDER BY p.publish_at DESC LIMIT 300")
 
 
 @app.get("/api/next-slot", dependencies=[Depends(auth)])
-def next_slot():
-    return {"at": content.next_free_slot().strftime("%Y-%m-%dT%H:%M")}
+def next_slot(account_id: int = 0, media_type: str = "REELS"):
+    acc = accounts.get(account_id) or accounts.default()
+    return {"at": content.next_free_slot(acc, media_type).strftime("%Y-%m-%dT%H:%M")}
+
+
+# ---------- Страницы ----------
+@app.get("/api/accounts", dependencies=[Depends(auth)])
+def list_accounts():
+    return [accounts.public(a) for a in accounts.all_()]
+
+
+@app.put("/api/accounts", dependencies=[Depends(auth)])
+async def save_account(request: Request):
+    data = await request.json()
+    if not (data.get("name") or "").strip():
+        raise HTTPException(400, "Нужно название страницы")
+    return {"id": accounts.save(data)}
+
+
+@app.delete("/api/accounts/{acc_id}", dependencies=[Depends(auth)])
+def delete_account(acc_id: int):
+    accounts.delete(acc_id)
+    return {"ok": True}
 
 
 @app.post("/api/posts", dependencies=[Depends(auth)])
 async def create_post(file: UploadFile = File(...), caption: str = Form(""),
                       media_type: str = Form("IMAGE"), publish_at: str = Form(...),
-                      auto_caption: str = Form("")):
+                      auto_caption: str = Form(""), account_id: int = Form(0)):
     ext = "." + file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
     if ext not in ALLOWED:
         raise HTTPException(400, "Нужен файл jpg, png, mp4 или mov")
@@ -112,12 +137,13 @@ async def create_post(file: UploadFile = File(...), caption: str = Form(""),
     when = datetime.fromisoformat(publish_at)
     if when.tzinfo is None:
         when = when.replace(tzinfo=ZoneInfo(settings.get("TIMEZONE")))
+    acc = accounts.get(account_id) or accounts.default()
     if auto_caption == "1":
-        caption = content.make_caption(caption)
+        caption = content.make_caption(caption, cfg=accounts.content_cfg(acc))
     name = f"{uuid.uuid4().hex}{ext}"
     (settings.MEDIA_DIR / name).write_bytes(await file.read())
-    pid = db.execute("INSERT INTO posts(media_file, media_type, caption, publish_at) VALUES(?,?,?,?)",
-                     (name, media_type, caption, when.isoformat()))
+    pid = db.execute("INSERT INTO posts(account_id, media_file, media_type, caption, publish_at) VALUES(?,?,?,?,?)",
+                     (acc["id"] if acc else None, name, media_type, caption, when.isoformat()))
     return {"id": pid, "caption": caption}
 
 
@@ -137,7 +163,7 @@ def approve(pid: int):
         raise HTTPException(404, "Нет такого поста на одобрении")
     when = datetime.fromisoformat(posts[0]["publish_at"])
     if when <= datetime.now(ZoneInfo("UTC")):
-        when = content.next_free_slot(exclude_post=pid)
+        when = content.next_free_slot(accounts.get(posts[0]["account_id"]), posts[0]["media_type"], exclude_post=pid)
     db.execute("UPDATE posts SET status='scheduled', publish_at=? WHERE id=?", (when.isoformat(), pid))
     return {"ok": True}
 
@@ -172,7 +198,7 @@ def get_messages():
 async def test_reply(request: Request):
     body = await request.json()
     is_voice = bool(body.get("voice"))
-    reply, source = dm.choose_reply("test-user", body.get("text", ""), is_voice)
+    reply, source = dm.choose_reply("test-user", body.get("text", ""), is_voice, accounts.default())
     audio = ""
     if reply and body.get("speak") and voice.can_speak():
         try:
@@ -185,8 +211,8 @@ async def test_reply(request: Request):
 
 # ---------- Аналитика и референсы ----------
 @app.get("/api/analytics", dependencies=[Depends(auth)])
-def get_analytics(days: int = 30):
-    return analytics.summary(days)
+def get_analytics(days: int = 30, account_id: int = 0):
+    return analytics.summary(days, account_id or None)
 
 
 @app.post("/api/analytics/sync", dependencies=[Depends(auth)])

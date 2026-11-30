@@ -34,6 +34,8 @@
   <section id="tab-posts" class="tab">
     <div class="card">
       <h2>Новая публикация</h2>
+      <label class="muted">Страница</label>
+      <select id="acc"></select>
       <input id="file" type="file" accept="image/jpeg,image/png,video/mp4,video/quicktime">
       <select id="mtype">
         <option value="REELS">Reels (видео)</option>
@@ -88,6 +90,7 @@
   <!-- Аналитика -->
   <section id="tab-stats" class="tab hidden">
     <div class="card">
+      <select id="stats-acc" onchange="loadStats()"></select>
       <div class="row between">
         <h2>За 30 дней</h2>
         <button class="small ghost" onclick="syncStats()">Обновить</button>
@@ -133,6 +136,12 @@
     <div class="card">
       <h2>Подключения</h2>
       <div id="checks" class="checks"></div>
+    </div>
+    <div class="card">
+      <h2>Страницы Instagram</h2>
+      <p class="muted">У каждой страницы свой ID, токен, тема и окно публикаций (например, каждый час с 9 до 22).</p>
+      <div id="pages"></div>
+      <button class="ghost" onclick="addPage()">+ Добавить страницу</button>
     </div>
     <div class="card">
       <h2>Ключи и доступы</h2>

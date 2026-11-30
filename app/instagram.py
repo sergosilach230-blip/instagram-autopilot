@@ -1,27 +1,16 @@
-"""Официальный Instagram API (Instagram API with Instagram Login)"""
-import json
+"""Официальный Instagram API (Instagram API with Instagram Login). Работает с несколькими страницами:
+каждая функция получает страницу (acc) — словарь с ig_user_id и token."""
 import time
 import httpx
-from . import settings
-
-
-def _token() -> str:
-    try:
-        return json.loads(settings.TOKEN_FILE.read_text())["access_token"]
-    except Exception:
-        return settings.get("IG_ACCESS_TOKEN")
+from . import db, settings
 
 
 def _base() -> str:
     return f"https://graph.instagram.com/{settings.get('GRAPH_VERSION')}"
 
 
-def _uid() -> str:
-    return settings.get("IG_USER_ID")
-
-
-def connected() -> bool:
-    return bool(_token() and _uid())
+def connected(acc: dict | None) -> bool:
+    return bool(acc and acc.get("token") and acc.get("ig_user_id"))
 
 
 def _check(r: httpx.Response) -> dict:
@@ -35,8 +24,8 @@ def _check(r: httpx.Response) -> dict:
 
 
 # ---------- Публикация ----------
-def create_container(media_type: str, media_url: str, caption: str) -> str:
-    params = {"access_token": _token()}
+def create_container(acc: dict, media_type: str, media_url: str, caption: str) -> str:
+    params = {"access_token": acc["token"]}
     if media_type == "IMAGE":
         params.update(image_url=media_url, caption=caption)
     elif media_type == "REELS":
@@ -46,14 +35,14 @@ def create_container(media_type: str, media_url: str, caption: str) -> str:
         params.update(media_type="STORIES", **{key: media_url})
     else:
         raise ValueError(f"Неизвестный тип: {media_type}")
-    return _check(httpx.post(f"{_base()}/{_uid()}/media", data=params, timeout=60))["id"]
+    return _check(httpx.post(f"{_base()}/{acc['ig_user_id']}/media", data=params, timeout=60))["id"]
 
 
-def wait_until_ready(container_id: str, timeout_s: int = 900) -> None:
+def wait_until_ready(acc: dict, container_id: str, timeout_s: int = 900) -> None:
     start = time.time()
     while time.time() - start < timeout_s:
         r = httpx.get(f"{_base()}/{container_id}",
-                      params={"fields": "status_code", "access_token": _token()}, timeout=30)
+                      params={"fields": "status_code", "access_token": acc["token"]}, timeout=30)
         status = _check(r).get("status_code")
         if status == "FINISHED":
             return
@@ -63,44 +52,43 @@ def wait_until_ready(container_id: str, timeout_s: int = 900) -> None:
     raise TimeoutError("Instagram слишком долго обрабатывает файл")
 
 
-def publish(container_id: str) -> str:
-    r = httpx.post(f"{_base()}/{_uid()}/media_publish",
-                   data={"creation_id": container_id, "access_token": _token()}, timeout=60)
+def publish(acc: dict, container_id: str) -> str:
+    r = httpx.post(f"{_base()}/{acc['ig_user_id']}/media_publish",
+                   data={"creation_id": container_id, "access_token": acc["token"]}, timeout=60)
     return _check(r)["id"]
 
 
 # ---------- Директ ----------
-def _send(recipient_id: str, message: dict) -> None:
-    r = httpx.post(f"{_base()}/{_uid()}/messages", params={"access_token": _token()},
+def _send(acc: dict, recipient_id: str, message: dict) -> None:
+    r = httpx.post(f"{_base()}/{acc['ig_user_id']}/messages", params={"access_token": acc["token"]},
                    json={"recipient": {"id": recipient_id}, "message": message}, timeout=30)
     _check(r)
 
 
-def send_message(recipient_id: str, text: str) -> None:
-    _send(recipient_id, {"text": text})
+def send_message(acc: dict, recipient_id: str, text: str) -> None:
+    _send(acc, recipient_id, {"text": text})
 
 
-def send_audio(recipient_id: str, audio_url: str) -> None:
-    _send(recipient_id, {"attachment": {"type": "audio", "payload": {"url": audio_url}}})
+def send_audio(acc: dict, recipient_id: str, audio_url: str) -> None:
+    _send(acc, recipient_id, {"attachment": {"type": "audio", "payload": {"url": audio_url}}})
 
 
 # ---------- Статистика ----------
-def list_media(limit: int = 50) -> list[dict]:
+def list_media(acc: dict, limit: int = 50) -> list[dict]:
     fields = "id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count"
-    r = httpx.get(f"{_base()}/{_uid()}/media",
-                  params={"fields": fields, "limit": limit, "access_token": _token()}, timeout=30)
+    r = httpx.get(f"{_base()}/{acc['ig_user_id']}/media",
+                  params={"fields": fields, "limit": limit, "access_token": acc["token"]}, timeout=30)
     return _check(r).get("data", [])
 
 
-def media_insights(media_id: str, product_type: str) -> dict:
-    """Возвращает {метрика: число}. Недоступные для этого типа поста метрики пропускает"""
+def media_insights(acc: dict, media_id: str, product_type: str) -> dict:
     metrics = ["views", "reach", "saved", "shares", "total_interactions"]
     if product_type == "REELS":
         metrics.append("ig_reels_avg_watch_time")
 
     def fetch(ms):
         r = httpx.get(f"{_base()}/{media_id}/insights",
-                      params={"metric": ",".join(ms), "access_token": _token()}, timeout=30)
+                      params={"metric": ",".join(ms), "access_token": acc["token"]}, timeout=30)
         return {m["name"]: (m.get("values") or [{}])[0].get("value", 0) for m in _check(r).get("data", [])}
 
     try:
@@ -115,9 +103,12 @@ def media_insights(media_id: str, product_type: str) -> dict:
         return out
 
 
-def refresh_token() -> None:
-    r = httpx.get("https://graph.instagram.com/refresh_access_token",
-                  params={"grant_type": "ig_refresh_token", "access_token": _token()}, timeout=30)
-    data = _check(r)
-    settings.TOKEN_FILE.write_text(json.dumps({"access_token": data["access_token"],
-                                               "refreshed_at": time.time()}))
+def refresh_tokens() -> None:
+    """Долгие токены живут 60 дней — продлеваем у всех страниц"""
+    for acc in db.rows("SELECT * FROM accounts WHERE token != ''"):
+        try:
+            r = httpx.get("https://graph.instagram.com/refresh_access_token",
+                          params={"grant_type": "ig_refresh_token", "access_token": acc["token"]}, timeout=30)
+            db.execute("UPDATE accounts SET token=? WHERE id=?", (_check(r)["access_token"], acc["id"]))
+        except Exception:
+            pass

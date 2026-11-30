@@ -4,7 +4,7 @@ import hmac
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from . import ai, db, instagram, settings, voice
+from . import accounts, ai, db, instagram, settings, voice
 
 log = logging.getLogger("dm")
 REPLIES_FILE = settings.CONFIG_DIR / "replies.json"
@@ -36,7 +36,7 @@ def _recently_answered(sender: str, hours: int) -> bool:
                         "AND created_at>=? LIMIT 1", (sender, since)))
 
 
-def choose_reply(sender: str, text: str, is_voice: bool = False) -> tuple[str, str]:
+def choose_reply(sender: str, text: str, is_voice: bool = False, acc: dict | None = None) -> tuple[str, str]:
     cfg = load_rules()
     if not cfg.get("enabled", True):
         return "", "skipped"
@@ -46,7 +46,10 @@ def choose_reply(sender: str, text: str, is_voice: bool = False) -> tuple[str, s
             return rule["reply"], "rule"
     if cfg.get("ai_enabled") and ai.available() and text:
         try:
-            return ai.dm_reply(cfg.get("ai_instructions", ""), text, voice=is_voice), "ai"
+            instr = cfg.get("ai_instructions", "")
+            if acc:
+                instr += f"\nТы отвечаешь от имени страницы «{acc['name']}» ({acc.get('topic') or ''})."
+            return ai.dm_reply(instr, text, voice=is_voice), "ai"
         except Exception as e:
             log.error("ИИ не ответил: %s", e)
     if _recently_answered(sender, cfg.get("default_cooldown_hours", 12)):
@@ -66,12 +69,14 @@ def _audio_url(msg: dict) -> str:
     return ""
 
 
-def handle_event(event: dict) -> None:
+def handle_event(event: dict, entry_id: str = "") -> None:
     msg = event.get("message") or {}
     if msg.get("is_echo"):
         return
     sender = (event.get("sender") or {}).get("id")
-    if not sender or sender == settings.get("IG_USER_ID"):
+    recipient = (event.get("recipient") or {}).get("id") or entry_id
+    acc = accounts.by_ig(recipient) or accounts.by_ig(entry_id) or accounts.default()
+    if not sender or not acc or sender == acc.get("ig_user_id"):
         return
     text, is_voice = msg.get("text", ""), False
     audio = _audio_url(msg)
@@ -85,7 +90,7 @@ def handle_event(event: dict) -> None:
     if not text and not is_voice:
         return
 
-    reply, source = choose_reply(sender, text, is_voice) if text else ("", "skipped")
+    reply, source = choose_reply(sender, text, is_voice, acc) if text else ("", "skipped")
     if is_voice and not text:  # голосовое без расшифровки
         reply, source = load_rules().get("default_reply", ""), "default"
 
@@ -94,23 +99,23 @@ def handle_event(event: dict) -> None:
         try:
             if want_voice_reply(is_voice):
                 try:
-                    instagram.send_audio(sender, voice.speak(reply))
+                    instagram.send_audio(acc, sender, voice.speak(reply))
                     voiced = True
                 except Exception as e:
                     log.error("Не озвучил ответ, отправлю текстом: %s", e)
             if not voiced:
-                instagram.send_message(sender, reply)
+                instagram.send_message(acc, sender, reply)
         except Exception as e:
             source, reply = "error", f"Ошибка отправки: {e}"
-    db.execute("INSERT INTO messages(sender_id, text, reply, source, voice, voice_reply) "
-               "VALUES(?,?,?,?,?,?)",
-               (sender, text or "🎤 (голосовое)", reply, source, int(is_voice), int(voiced)))
+    db.execute("INSERT INTO messages(account_id, sender_id, text, reply, source, voice, voice_reply) "
+               "VALUES(?,?,?,?,?,?,?)",
+               (acc["id"], sender, text or "🎤 (голосовое)", reply, source, int(is_voice), int(voiced)))
 
 
 def handle_webhook(payload: dict) -> None:
     for entry in payload.get("entry", []):
         for event in entry.get("messaging", []):
             try:
-                handle_event(event)
+                handle_event(event, str(entry.get("id", "")))
             except Exception as e:
                 log.error("Ошибка обработки сообщения: %s", e)
