@@ -180,7 +180,12 @@ def handle_webhook(payload: dict) -> None:
         changes = entry.get("changes") or ([{"field": entry["field"], "value": entry.get("value", {})}]
                                            if entry.get("field") else [])
         for ch in changes:
-            if ch.get("field") == "comments":
+            if ch.get("field") in ("messages", "messaging_postbacks", "messaging_referral"):
+                try:
+                    handle_event(ch.get("value") or {}, eid)
+                except Exception as e:
+                    log.error("Ошибка обработки сообщения: %s", e)
+            elif ch.get("field") == "comments":
                 try:
                     handle_comment(eid, ch.get("value") or {})
                 except Exception as e:
