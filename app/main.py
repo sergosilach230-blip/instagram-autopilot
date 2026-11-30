@@ -502,6 +502,37 @@ def verify(mode: str = Query("", alias="hub.mode"), token: str = Query("", alias
 WEBHOOK_LOG: list = []  # последние входящие от Meta — для проверки, доходят ли сообщения
 
 
+@app.get("/api/diag", dependencies=[Depends(auth)])
+def diag(subscribe: int = 0):
+    """Проверка связи с Instagram по каждой странице: профиль, подписка на директ, доступ к перепискам"""
+    import httpx as _h
+    out = {"app_secret_set": bool(settings.get("APP_SECRET")), "graph": settings.get("GRAPH_VERSION"),
+           "webhooks_received": len(WEBHOOK_LOG), "pages": {}}
+    for acc in accounts.all_():
+        if not instagram.connected(acc):
+            continue
+        base, tok, ig = instagram._base(), acc["token"], acc["ig_user_id"]
+        res = {}
+
+        def call(name, method, path, **params):
+            try:
+                r = _h.request(method, f"{base}/{path}", params={**params, "access_token": tok}, timeout=30)
+                res[name] = r.json() if r.headers.get("content-type", "").startswith(("application/json", "text/javascript")) else r.text[:300]
+            except Exception as e:
+                res[name] = f"ошибка: {e}"
+
+        call("profile", "GET", ig, fields="id,username")
+        if subscribe:
+            call("subscribe", "POST", f"{ig}/subscribed_apps",
+                 subscribed_fields="messages,comments,messaging_referral,messaging_postbacks")
+        call("subscribed_apps", "GET", f"{ig}/subscribed_apps")
+        call("conversations", "GET", f"{ig}/conversations", platform="instagram", limit=1)
+        call("me", "GET", "me", fields="id,name")
+        call("permissions", "GET", "me/permissions")
+        out["pages"][acc["name"]] = res
+    return out
+
+
 @app.get("/api/webhook/log", dependencies=[Depends(auth)])
 def webhook_log():
     return WEBHOOK_LOG[-30:][::-1]
