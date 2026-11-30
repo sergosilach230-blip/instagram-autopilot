@@ -206,6 +206,36 @@ async function loadStats() {
     <div class="pre">${esc(r.analysis)}</div></details>`).join("")
     : `<p class="muted">Пришлите видео с подписью «реф» в Telegram-бота — разбор появится здесь.</p>`;
 }
+// ---------- Реклама ----------
+const money = (x) => (x || 0).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
+async function loadAds() {
+  const d = await api("/api/ads/report").catch(() => null);
+  const box = $("ads");
+  if (!d || (!d.ads.length && !d.clients.length)) { box.innerHTML = `<p class="muted">Отчёта пока нет</p>`; return; }
+  const period = d.ads[0] ? d.ads[0].period : "";
+  box.innerHTML = (period ? `<p class="muted">${esc(period)}</p>` : "") + d.pages.map((page) => {
+    const ads = d.ads.filter((a) => a.page === page), cl = d.clients.filter((c) => c.page === page);
+    const conv = ads.reduce((s, a) => s + a.conversations, 0), spend = ads.reduce((s, a) => s + a.spend, 0);
+    const convSpend = ads.filter((a) => a.goal === "Переписки").reduce((s, a) => s + a.spend, 0);
+    const stopped = ads.some((a) => /оплат/.test(a.status));
+    const groups = {};
+    cl.forEach((c) => (groups[c.ad] = groups[c.ad] || []).push(c));
+    return `<details class="msg"><summary><b>${esc(page)}</b> — ${conv} переписок, ${money(spend)}${conv ? ", одна " + money(convSpend / conv) : ""}${stopped ? " ⛔️ реклама стоит (оплата)" : ""}<br>
+      <span class="muted">клиентов из рекламы: ${cl.filter((c) => !/без пометки/.test(c.ad)).length}, телефон: ${cl.filter((c) => c.phone).length}, записаны: ${cl.filter((c) => c.booked).length}</span></summary>
+      ${ads.map((a) => `<div class="muted">• ${esc(a.ad)} (${esc(a.campaign)}): ${a.goal === "Переписки" ? a.conversations + " переписок, " : esc(a.goal.toLowerCase()) + ", "}${money(a.spend)} — ${esc(a.status)}</div>`).join("")}
+      ${Object.entries(groups).sort((x, y) => y[1].length - x[1].length).map(([ad, cs]) => `<details style="margin-top:6px"><summary>🔹 ${esc(ad)} — ${cs.length} чел., записаны ${cs.filter((c) => c.booked).length}</summary>
+        ${cs.map((c) => `<div>${c.booked ? "✅" : c.phone ? "📞" : "💬"} ${esc(c.name)} — ${esc(c.date)}${c.phone ? ", " + esc(c.phone) : ""}</div>`).join("")}</details>`).join("")}
+    </details>`;
+  }).join("") + `<p class="muted">✅ записан · 📞 оставил телефон · 💬 только спросил</p>`;
+}
+async function uploadAds(input) {
+  const f = input.files[0]; if (!f) return;
+  try {
+    const r = await api("/api/ads/report", json("PUT", JSON.parse(await f.text())));
+    toast(`Загружено: объявлений ${r.ads}, клиентов ${r.clients}`); loadAds();
+  } catch (e) { toast("Не получилось прочитать файл"); }
+  input.value = "";
+}
 async function syncStats() { toast("Обновляю…"); const r = await api("/api/analytics/sync", { method: "POST" }); toast(`Обновлено видео: ${r.synced}`); loadStats(); }
 async function getAdvice() { $("advice").textContent = "Думаю…"; const r = await api("/api/analytics/advice", { method: "POST" }); $("advice").textContent = r.text; }
 
@@ -355,7 +385,7 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
   document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("active", x === b));
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== `tab-${b.dataset.tab}`));
   if (b.dataset.tab === "dm") loadMessages();
-  if (b.dataset.tab === "stats") loadStats();
+  if (b.dataset.tab === "stats") { loadStats(); loadAds(); }
   if (b.dataset.tab === "bookings") loadBookings();
   if (b.dataset.tab === "settings") { loadSettings(); loadAccounts().then(renderPages); loadViewers(); }
 }));

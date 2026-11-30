@@ -141,6 +141,14 @@
       <p id="best" class="muted"></p>
     </div>
     <div class="card">
+      <div class="row between">
+        <h2>📣 Реклама: кто откуда пришёл</h2>
+        <label class="small ghost button" data-admin style="cursor:pointer">Загрузить отчёт
+          <input type="file" accept=".json,application/json" style="display:none" onchange="uploadAds(this)"></label>
+      </div>
+      <div id="ads"></div>
+    </div>
+    <div class="card">
       <h2>Лучшие видео</h2>
       <div id="top"></div>
     </div>
