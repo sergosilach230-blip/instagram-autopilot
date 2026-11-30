@@ -1,0 +1,10 @@
+{
+  "keywords": ["химзавивка для мужчин", "мужская химия", "кудри", "perm"],
+  "hashtags": ["#permmen", "#химзавивка", "#мужскаяхимия", "#кудри", "#barber"],
+  "caption_style": "Коротко, по-мужски, с призывом записаться в директ. 1–2 эмодзи.",
+  "post_slots": ["12:00", "19:00"],
+  "use_best_hours": true,
+  "default_media_type": "REELS",
+  "daily_report_time": "21:00",
+  "weekly_report_day": "sun"
+}

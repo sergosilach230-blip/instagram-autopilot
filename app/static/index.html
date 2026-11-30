@@ -25,7 +25,9 @@
   <nav>
     <button data-tab="posts" class="active">Посты</button>
     <button data-tab="dm">Директ</button>
+    <button data-tab="stats">Аналитика</button>
     <button data-tab="look">Вид</button>
+    <button data-tab="settings">⚙︎</button>
   </nav>
 
   <!-- Посты -->
@@ -34,14 +36,17 @@
       <h2>Новая публикация</h2>
       <input id="file" type="file" accept="image/jpeg,image/png,video/mp4,video/quicktime">
       <select id="mtype">
-        <option value="IMAGE">Фото в ленту</option>
         <option value="REELS">Reels (видео)</option>
+        <option value="IMAGE">Фото в ленту</option>
         <option value="STORIES">Сторис</option>
       </select>
-      <textarea id="caption" rows="4" placeholder="Подпись и хэштеги"></textarea>
+      <textarea id="caption" rows="4" placeholder="Подпись и хэштеги (или идея — если включить «Подпись от ИИ»)"></textarea>
+      <label class="row"><input id="auto-caption" type="checkbox"> Подпись от ИИ с ключевыми словами</label>
       <label class="muted">Когда опубликовать</label>
       <input id="when" type="datetime-local">
+      <button class="ghost" onclick="bestSlot()">⏰ Поставить на лучшее время</button>
       <button onclick="addPost()">Запланировать</button>
+      <p class="muted">Совет: проще кидать видео в Telegram-бота — он сам напишет подпись и выберет время.</p>
     </div>
     <div id="posts"></div>
   </section>
@@ -51,24 +56,57 @@
     <div class="card">
       <h2>Автоответы</h2>
       <label class="row"><input id="dm-enabled" type="checkbox"> Отвечать автоматически</label>
+      <label class="muted">Голосовые ответы</label>
+      <select id="voice-mode">
+        <option value="off">Только текстом</option>
+        <option value="mirror">Голосом, если клиент прислал голосовое</option>
+        <option value="always">Всегда голосом</option>
+      </select>
       <div id="rules"></div>
       <button class="ghost" onclick="addRule()">+ Правило</button>
       <label class="muted">Ответ, если ничего не подошло</label>
       <textarea id="default-reply" rows="3"></textarea>
       <label class="row"><input id="ai-enabled" type="checkbox"> Отвечать с помощью ИИ, если правило не подошло</label>
-      <label class="muted">Инструкция для ИИ</label>
-      <textarea id="ai-instr" rows="3"></textarea>
+      <label class="muted">Инструкция для ИИ (цены, адрес, график — всё, что ему нужно знать)</label>
+      <textarea id="ai-instr" rows="4"></textarea>
       <button onclick="saveRules()">Сохранить</button>
     </div>
     <div class="card">
       <h2>Проверить ответ</h2>
       <input id="test-text" placeholder="Например: сколько стоит?">
+      <label class="row"><input id="test-voice" type="checkbox"> Как будто клиент прислал голосовое</label>
       <button class="ghost" onclick="testReply()">Проверить</button>
       <p id="test-out" class="muted"></p>
+      <audio id="test-audio" controls class="hidden"></audio>
     </div>
     <div class="card">
       <h2>Последние сообщения</h2>
       <div id="messages"></div>
+    </div>
+  </section>
+
+  <!-- Аналитика -->
+  <section id="tab-stats" class="tab hidden">
+    <div class="card">
+      <div class="row between">
+        <h2>За 30 дней</h2>
+        <button class="small ghost" onclick="syncStats()">Обновить</button>
+      </div>
+      <div id="kpis" class="kpis"></div>
+      <p id="best" class="muted"></p>
+    </div>
+    <div class="card">
+      <h2>Лучшие видео</h2>
+      <div id="top"></div>
+    </div>
+    <div class="card">
+      <h2>Что снимать дальше</h2>
+      <button class="ghost" onclick="getAdvice()">💡 Получить идеи от ИИ</button>
+      <div id="advice" class="pre"></div>
+    </div>
+    <div class="card">
+      <h2>Разобранные референсы</h2>
+      <div id="refs"></div>
     </div>
   </section>
 
@@ -87,6 +125,36 @@
       <label class="muted">Скругление углов</label>
       <input id="t-radius" type="range" min="0" max="28">
       <button onclick="saveTheme()">Сохранить</button>
+    </div>
+  </section>
+
+  <!-- Настройки -->
+  <section id="tab-settings" class="tab hidden">
+    <div class="card">
+      <h2>Подключения</h2>
+      <div id="checks" class="checks"></div>
+    </div>
+    <div class="card">
+      <h2>Ключи и доступы</h2>
+      <p class="muted">Заполнено — показано звёздочками. Чтобы поменять, впишите новое значение.</p>
+      <div id="fields"></div>
+      <p class="muted">Адрес вебхука для Meta: <b id="webhook-url"></b></p>
+      <button onclick="saveSettings()">Сохранить</button>
+    </div>
+    <div class="card">
+      <h2>Контент</h2>
+      <label class="muted">Ключевые слова (через запятую)</label>
+      <textarea id="c-keywords" rows="2"></textarea>
+      <label class="muted">Хэштеги (через пробел)</label>
+      <textarea id="c-hashtags" rows="2"></textarea>
+      <label class="muted">Стиль подписей</label>
+      <textarea id="c-style" rows="2"></textarea>
+      <label class="muted">Время постов по умолчанию (через запятую)</label>
+      <input id="c-slots">
+      <label class="row"><input id="c-best" type="checkbox"> Ставить посты на лучшее время по статистике</label>
+      <label class="muted">Время ежедневного отчёта в Telegram</label>
+      <input id="c-report" type="time">
+      <button onclick="saveSettings()">Сохранить</button>
     </div>
   </section>
 </main>

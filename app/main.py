@@ -1,4 +1,4 @@
-"""Сервер: панель управления + приём сообщений от Instagram"""
+"""Сервер: панель управления, вебхук Instagram, планировщик и Telegram-бот"""
 import json
 import logging
 import uuid
@@ -6,11 +6,12 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import (BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query,
+                     Request, UploadFile)
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import ai, db, dm, instagram, publisher, settings
+from . import ai, analytics, content, db, dm, instagram, publisher, settings, telegram_bot, voice
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
 THEME_FILE = settings.CONFIG_DIR / "theme.json"
@@ -20,16 +21,50 @@ ALLOWED = {".jpg", ".jpeg", ".png", ".mp4", ".mov"}
 app = FastAPI(title="Instagram Autopilot")
 app.mount("/media", StaticFiles(directory=settings.MEDIA_DIR), name="media")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
-scheduler = BackgroundScheduler(timezone=settings.TIMEZONE)
+scheduler = BackgroundScheduler(timezone=settings.get("TIMEZONE"))
+
+
+def _safe(fn):
+    def wrapper():
+        try:
+            fn()
+        except Exception as e:
+            logging.getLogger("jobs").error("%s: %s", fn.__name__, e)
+    wrapper.__name__ = fn.__name__
+    return wrapper
+
+
+def daily_report():
+    analytics.sync()
+    telegram_bot.notify_admins(analytics.report_text(1))
+
+
+def weekly_report():
+    analytics.sync()
+    text = analytics.report_text(7)
+    if ai.available():
+        text += "\n\n💡 Идеи на неделю:\n" + analytics.advice()
+    telegram_bot.notify_admins(text)
+
+
+def schedule_reports():
+    cfg = content.load()
+    h, m = map(int, cfg.get("daily_report_time", "21:00").split(":"))
+    scheduler.add_job(_safe(daily_report), "cron", hour=h, minute=m, id="daily", replace_existing=True)
+    scheduler.add_job(_safe(weekly_report), "cron", day_of_week=cfg.get("weekly_report_day", "sun"),
+                      hour=h, minute=m + 1 if m < 59 else m, id="weekly", replace_existing=True)
 
 
 @app.on_event("startup")
 def startup():
     db.init()
-    scheduler.add_job(publisher.publish_due, "interval", minutes=1, id="publish", max_instances=1)
-    if settings.IG_ACCESS_TOKEN:
-        scheduler.add_job(instagram.refresh_token, "interval", days=7, id="token")
+    scheduler.add_job(_safe(publisher.publish_due), "interval", minutes=1, id="publish", max_instances=1)
+    scheduler.add_job(_safe(analytics.sync), "interval", hours=3, id="sync")
+    scheduler.add_job(_safe(lambda: instagram.connected() and instagram.refresh_token()),
+                      "interval", days=7, id="token")
+    schedule_reports()
     scheduler.start()
+    telegram_bot.start()
 
 
 @app.on_event("shutdown")
@@ -38,11 +73,10 @@ def shutdown():
 
 
 def auth(x_password: str = Header(default="")):
-    if x_password != settings.DASHBOARD_PASSWORD:
+    if x_password != settings.get("DASHBOARD_PASSWORD"):
         raise HTTPException(401, "Неверный пароль")
 
 
-# ---------- Панель ----------
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
@@ -50,8 +84,9 @@ def index():
 
 @app.get("/api/status", dependencies=[Depends(auth)])
 def status():
-    return {"instagram_connected": bool(settings.IG_ACCESS_TOKEN and settings.IG_USER_ID),
-            "ai_available": ai.available(), "timezone": settings.TIMEZONE}
+    return {"instagram_connected": instagram.connected(), "ai_available": ai.available(),
+            "voice_in": voice.can_transcribe(), "voice_out": voice.can_speak(),
+            "telegram": bool(settings.get("TELEGRAM_BOT_TOKEN")), "timezone": settings.get("TIMEZONE")}
 
 
 # ---------- Публикации ----------
@@ -60,9 +95,15 @@ def list_posts():
     return db.rows("SELECT * FROM posts ORDER BY publish_at DESC")
 
 
+@app.get("/api/next-slot", dependencies=[Depends(auth)])
+def next_slot():
+    return {"at": content.next_free_slot().strftime("%Y-%m-%dT%H:%M")}
+
+
 @app.post("/api/posts", dependencies=[Depends(auth)])
 async def create_post(file: UploadFile = File(...), caption: str = Form(""),
-                      media_type: str = Form("IMAGE"), publish_at: str = Form(...)):
+                      media_type: str = Form("IMAGE"), publish_at: str = Form(...),
+                      auto_caption: str = Form("")):
     ext = "." + file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
     if ext not in ALLOWED:
         raise HTTPException(400, "Нужен файл jpg, png, mp4 или mov")
@@ -70,12 +111,14 @@ async def create_post(file: UploadFile = File(...), caption: str = Form(""),
         raise HTTPException(400, "Тип: IMAGE, REELS или STORIES")
     when = datetime.fromisoformat(publish_at)
     if when.tzinfo is None:
-        when = when.replace(tzinfo=ZoneInfo(settings.TIMEZONE))
+        when = when.replace(tzinfo=ZoneInfo(settings.get("TIMEZONE")))
+    if auto_caption == "1":
+        caption = content.make_caption(caption)
     name = f"{uuid.uuid4().hex}{ext}"
     (settings.MEDIA_DIR / name).write_bytes(await file.read())
     pid = db.execute("INSERT INTO posts(media_file, media_type, caption, publish_at) VALUES(?,?,?,?)",
                      (name, media_type, caption, when.isoformat()))
-    return {"id": pid}
+    return {"id": pid, "caption": caption}
 
 
 @app.post("/api/posts/{pid}/publish-now", dependencies=[Depends(auth)])
@@ -115,9 +158,58 @@ def get_messages():
 
 @app.post("/api/replies/test", dependencies=[Depends(auth)])
 async def test_reply(request: Request):
-    text = (await request.json()).get("text", "")
-    reply, source = dm.choose_reply("test-user", text)
-    return {"reply": reply, "source": source}
+    body = await request.json()
+    is_voice = bool(body.get("voice"))
+    reply, source = dm.choose_reply("test-user", body.get("text", ""), is_voice)
+    audio = ""
+    if reply and body.get("speak") and voice.can_speak():
+        try:
+            audio = voice.speak(reply)
+        except Exception as e:
+            raise HTTPException(400, f"Не удалось озвучить: {e}")
+    return {"reply": reply, "source": source, "audio": audio,
+            "would_voice": dm.want_voice_reply(is_voice)}
+
+
+# ---------- Аналитика и референсы ----------
+@app.get("/api/analytics", dependencies=[Depends(auth)])
+def get_analytics(days: int = 30):
+    return analytics.summary(days)
+
+
+@app.post("/api/analytics/sync", dependencies=[Depends(auth)])
+def sync_analytics():
+    try:
+        return {"synced": analytics.sync()}
+    except Exception as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/analytics/advice", dependencies=[Depends(auth)])
+def get_advice():
+    return {"text": analytics.advice()}
+
+
+@app.get("/api/references", dependencies=[Depends(auth)])
+def get_references():
+    return db.rows("SELECT * FROM refs ORDER BY id DESC LIMIT 50")
+
+
+# ---------- Настройки ----------
+@app.get("/api/settings", dependencies=[Depends(auth)])
+def get_settings():
+    return {"fields": settings.masked(), "content": content.load(),
+            "webhook_url": f"{settings.get('PUBLIC_BASE_URL')}/webhook"}
+
+
+@app.put("/api/settings", dependencies=[Depends(auth)])
+async def put_settings(request: Request):
+    body = await request.json()
+    settings.set_many({k: v for k, v in body.get("fields", {}).items() if v and "•••" not in v})
+    if "content" in body:
+        content.save(body["content"])
+        schedule_reports()
+    return {"ok": True}
 
 
 # ---------- Оформление ----------
@@ -128,15 +220,14 @@ def get_theme():
 
 @app.put("/api/theme", dependencies=[Depends(auth)])
 async def put_theme(request: Request):
-    THEME_FILE.write_text(json.dumps(await request.json(), ensure_ascii=False, indent=2),
-                          encoding="utf-8")
+    THEME_FILE.write_text(json.dumps(await request.json(), ensure_ascii=False, indent=2), encoding="utf-8")
     return {"ok": True}
 
 
 @app.post("/api/theme/ai", dependencies=[Depends(auth)])
 async def theme_by_request(request: Request):
     if not ai.available():
-        raise HTTPException(400, "Добавьте ANTHROPIC_API_KEY в .env")
+        raise HTTPException(400, "Добавьте ключ Claude в настройках")
     new = ai.restyle_theme(get_theme(), (await request.json()).get("request", ""))
     THEME_FILE.write_text(json.dumps(new, ensure_ascii=False, indent=2), encoding="utf-8")
     return new
@@ -146,15 +237,15 @@ async def theme_by_request(request: Request):
 @app.get("/webhook")
 def verify(mode: str = Query("", alias="hub.mode"), token: str = Query("", alias="hub.verify_token"),
            challenge: str = Query("", alias="hub.challenge")):
-    if mode == "subscribe" and token == settings.WEBHOOK_VERIFY_TOKEN:
+    if mode == "subscribe" and token == settings.get("WEBHOOK_VERIFY_TOKEN"):
         return PlainTextResponse(challenge)
     raise HTTPException(403, "Неверный токен")
 
 
 @app.post("/webhook")
-async def webhook(request: Request):
+async def webhook(request: Request, background: BackgroundTasks):
     body = await request.body()
     if not dm.signature_ok(body, request.headers.get("x-hub-signature-256")):
         raise HTTPException(403, "Неверная подпись")
-    dm.handle_webhook(json.loads(body or b"{}"))
+    background.add_task(dm.handle_webhook, json.loads(body or b"{}"))  # голосовые обрабатываются долго
     return {"ok": True}

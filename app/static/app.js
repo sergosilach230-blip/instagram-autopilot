@@ -97,10 +97,17 @@ async function addPost() {
   fd.append("caption", $("caption").value);
   fd.append("media_type", $("mtype").value);
   fd.append("publish_at", $("when").value);
+  fd.append("auto_caption", $("auto-caption").checked ? "1" : "");
+  if ($("auto-caption").checked) toast("ИИ пишет подпись…");
   await api("/api/posts", { method: "POST", body: fd });
   $("file").value = ""; $("caption").value = "";
   toast("Запланировано");
   loadPosts();
+}
+async function bestSlot() {
+  const r = await api("/api/next-slot");
+  $("when").value = r.at;
+  toast("Поставил на " + r.at.replace("T", " "));
 }
 async function publishNow(id) { await api(`/api/posts/${id}/publish-now`, { method: "POST" }); toast("Публикую…"); setTimeout(loadPosts, 3000); }
 async function delPost(id) { if (confirm("Удалить пост из плана?")) { await api(`/api/posts/${id}`, { method: "DELETE" }); loadPosts(); } }
@@ -123,6 +130,7 @@ function collectRules() {
   RULES.ai_enabled = $("ai-enabled").checked;
   RULES.default_reply = $("default-reply").value;
   RULES.ai_instructions = $("ai-instr").value;
+  RULES.voice_mode = $("voice-mode").value;
 }
 function addRule() { collectRules(); RULES.rules.push({ keywords: [], reply: "" }); renderRules(); }
 function delRule(i) { collectRules(); RULES.rules.splice(i, 1); renderRules(); }
@@ -132,20 +140,87 @@ async function loadRules() {
   $("ai-enabled").checked = RULES.ai_enabled;
   $("default-reply").value = RULES.default_reply;
   $("ai-instr").value = RULES.ai_instructions;
+  $("voice-mode").value = RULES.voice_mode || "mirror";
   renderRules();
 }
 async function saveRules() { collectRules(); await api("/api/replies", json("PUT", RULES)); toast("Сохранено"); }
 async function testReply() {
   await saveRules();
-  const r = await api("/api/replies/test", json("POST", { text: $("test-text").value }));
+  const isVoice = $("test-voice").checked;
+  const r = await api("/api/replies/test", json("POST", { text: $("test-text").value, voice: isVoice, speak: isVoice || $("voice-mode").value === "always" }));
   const src = { rule: "по правилу", ai: "ИИ", default: "общий ответ", skipped: "не ответит" }[r.source];
-  $("test-out").textContent = r.reply ? `(${src}) ${r.reply}` : `Бот не ответит (${src})`;
+  const how = r.would_voice ? "🎤 голосом" : "💬 текстом";
+  $("test-out").textContent = r.reply ? `(${src}, ${how}) ${r.reply}` : `Бот не ответит (${src})`;
+  if (r.audio) { $("test-audio").src = r.audio; $("test-audio").classList.remove("hidden"); }
+  else { $("test-audio").classList.add("hidden"); }
 }
 async function loadMessages() {
   const m = await api("/api/messages");
   $("messages").innerHTML = m.length ? m.map((x) => `<div class="msg">
-    <div>💬 ${esc(x.text)}</div><div class="muted">↪ ${esc(x.reply) || "без ответа"}</div></div>`).join("")
+    <div>${x.voice ? "🎤" : "💬"} ${esc(x.text)}</div><div class="muted">↪ ${x.voice_reply ? "🔊 " : ""}${esc(x.reply) || "без ответа"}</div></div>`).join("")
     : `<p class="muted">Сообщений пока нет</p>`;
+}
+
+// ---------- Аналитика ----------
+const num = (n) => (n || 0).toLocaleString("ru-RU");
+async function loadStats() {
+  const s = await api("/api/analytics");
+  const t = s.totals;
+  $("kpis").innerHTML = [["Видео", s.posts], ["Просмотры", t.views], ["Лайки", t.likes],
+    ["Сохранения", t.saved], ["Репосты", t.shares], ["Коммент.", t.comments]]
+    .map(([k, v]) => `<div class="kpi"><b>${num(v)}</b><span>${k}</span></div>`).join("");
+  $("best").textContent = s.best_hours.length
+    ? `⏰ Лучшее время: ${s.best_hours.map((h) => h + ":00").join(", ")}` + (s.best_days.length ? ` · 📅 ${s.best_days.join(", ")}` : "")
+    : "Лучшее время появится, когда наберётся статистика (от 4 видео).";
+  $("top").innerHTML = s.top.length ? s.top.map((v, i) => `<div class="msg top">
+    <div>${i + 1}. ${esc((v.caption || "").slice(0, 70))}</div>
+    <div class="muted">👁 ${num(v.views)} · ❤️ ${num(v.likes)} · 💾 ${num(v.saved)} · ↗️ ${num(v.shares)}</div>
+    ${v.permalink ? `<a href="${esc(v.permalink)}" target="_blank">Открыть</a>` : ""}</div>`).join("")
+    : `<p class="muted">Пока нет данных. Подключите Instagram и нажмите «Обновить».</p>`;
+  const refs = await api("/api/references");
+  $("refs").innerHTML = refs.length ? refs.map((r) => `<details class="msg"><summary>${esc(r.note || r.source).slice(0, 60)}</summary>
+    <div class="pre">${esc(r.analysis)}</div></details>`).join("")
+    : `<p class="muted">Пришлите видео с подписью «реф» в Telegram-бота — разбор появится здесь.</p>`;
+}
+async function syncStats() { toast("Обновляю…"); const r = await api("/api/analytics/sync", { method: "POST" }); toast(`Обновлено видео: ${r.synced}`); loadStats(); }
+async function getAdvice() { $("advice").textContent = "Думаю…"; const r = await api("/api/analytics/advice", { method: "POST" }); $("advice").textContent = r.text; }
+
+// ---------- Настройки ----------
+let SETTINGS = null;
+async function loadSettings() {
+  SETTINGS = await api("/api/settings");
+  const st = await api("/api/status");
+  $("checks").innerHTML = [[st.instagram_connected, "Instagram"], [st.ai_available, "ИИ (Claude)"],
+    [st.telegram, "Telegram-бот"], [st.voice_in, "Распознавание голосовых"], [st.voice_out, "Ответы голосом"]]
+    .map(([ok, n]) => `<div>${ok ? "✅" : "⚪️"} ${n}</div>`).join("");
+  $("fields").innerHTML = SETTINGS.fields.map((f) => `<label class="muted">${esc(f.label)}</label>
+    <input data-field="${f.key}" ${f.secret ? 'type="text" autocomplete="off"' : ""} placeholder="${f.is_set ? "" : "не задано"}" value="${esc(f.value)}">`).join("");
+  $("webhook-url").textContent = SETTINGS.webhook_url;
+  const c = SETTINGS.content;
+  $("c-keywords").value = (c.keywords || []).join(", ");
+  $("c-hashtags").value = (c.hashtags || []).join(" ");
+  $("c-style").value = c.caption_style || "";
+  $("c-slots").value = (c.post_slots || []).join(", ");
+  $("c-best").checked = !!c.use_best_hours;
+  $("c-report").value = c.daily_report_time || "21:00";
+}
+async function saveSettings() {
+  const fields = {};
+  document.querySelectorAll("[data-field]").forEach((el) => (fields[el.dataset.field] = el.value));
+  const c = { ...SETTINGS.content,
+    keywords: $("c-keywords").value.split(",").map((s) => s.trim()).filter(Boolean),
+    hashtags: $("c-hashtags").value.split(/\s+/).filter(Boolean),
+    caption_style: $("c-style").value,
+    post_slots: $("c-slots").value.split(",").map((s) => s.trim()).filter(Boolean),
+    use_best_hours: $("c-best").checked,
+    daily_report_time: $("c-report").value || "21:00" };
+  await api("/api/settings", json("PUT", { fields, content: c }));
+  if (fields.DASHBOARD_PASSWORD && !fields.DASHBOARD_PASSWORD.includes("•••")) {
+    PASS = fields.DASHBOARD_PASSWORD;
+    try { localStorage.setItem("pass", PASS); } catch (e) {}
+  }
+  toast("Сохранено");
+  loadSettings(); start();
 }
 
 // ---------- Навигация и вход ----------
@@ -153,6 +228,8 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
   document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("active", x === b));
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== `tab-${b.dataset.tab}`));
   if (b.dataset.tab === "dm") loadMessages();
+  if (b.dataset.tab === "stats") loadStats();
+  if (b.dataset.tab === "settings") loadSettings();
 }));
 function showLogin() { $("login").classList.remove("hidden"); $("app").classList.add("hidden"); }
 async function login() {
@@ -164,6 +241,7 @@ async function start() {
   try {
     const s = await api("/api/status");
     $("status").textContent = s.instagram_connected ? "● Instagram подключён" : "○ Instagram не подключён";
+    $("status").onclick = () => document.querySelector('nav button[data-tab="settings"]').click();
     $("login").classList.add("hidden");
     $("app").classList.remove("hidden");
     loadPosts(); loadRules();

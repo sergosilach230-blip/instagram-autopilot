@@ -1,4 +1,5 @@
-"""Настройки из файла .env"""
+"""Настройки: сначала из панели (data/settings.json), потом из .env"""
+import json
 import os
 from pathlib import Path
 from dotenv import load_dotenv
@@ -11,19 +12,68 @@ MEDIA_DIR = ROOT / "media"
 DATA_DIR = ROOT / "data"
 DB_PATH = DATA_DIR / "autopilot.db"
 TOKEN_FILE = DATA_DIR / "token.json"
+OVERRIDES_FILE = DATA_DIR / "settings.json"
 
-IG_USER_ID = os.getenv("IG_USER_ID", "")
-IG_ACCESS_TOKEN = os.getenv("IG_ACCESS_TOKEN", "")
-GRAPH_VERSION = os.getenv("GRAPH_VERSION", "v23.0")
-APP_SECRET = os.getenv("APP_SECRET", "")
-WEBHOOK_VERIFY_TOKEN = os.getenv("WEBHOOK_VERIFY_TOKEN", "change-me")
-
-PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
-DASHBOARD_PASSWORD = os.getenv("DASHBOARD_PASSWORD", "admin")
-TIMEZONE = os.getenv("TIMEZONE", "Asia/Tashkent")
-
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
-CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-haiku-5-5")
-
-for d in (MEDIA_DIR, DATA_DIR):
+for d in (MEDIA_DIR, DATA_DIR, MEDIA_DIR / "voice"):
     d.mkdir(exist_ok=True)
+
+# Название, подсказка, секретное ли (секретные не показываем целиком)
+FIELDS = {
+    "IG_USER_ID": ("Instagram: ID аккаунта", False),
+    "IG_ACCESS_TOKEN": ("Instagram: токен доступа", True),
+    "APP_SECRET": ("Meta: секрет приложения (App Secret)", True),
+    "WEBHOOK_VERIFY_TOKEN": ("Meta: Verify token для вебхука", False),
+    "GRAPH_VERSION": ("Версия API Instagram", False),
+    "PUBLIC_BASE_URL": ("Адрес сервера (https)", False),
+    "DASHBOARD_PASSWORD": ("Пароль панели", True),
+    "TIMEZONE": ("Часовой пояс", False),
+    "ANTHROPIC_API_KEY": ("Claude (ИИ): ключ", True),
+    "CLAUDE_MODEL": ("Claude: модель", False),
+    "OPENAI_API_KEY": ("OpenAI: ключ (распознавание голосовых)", True),
+    "ELEVENLABS_API_KEY": ("ElevenLabs: ключ (ответы голосом)", True),
+    "ELEVENLABS_VOICE_ID": ("ElevenLabs: ID вашего голоса", False),
+    "TELEGRAM_BOT_TOKEN": ("Telegram: токен бота (от @BotFather)", True),
+    "TELEGRAM_ADMIN_IDS": ("Telegram: ID тех, кому можно писать боту", False),
+}
+
+DEFAULTS = {
+    "GRAPH_VERSION": "v23.0",
+    "PUBLIC_BASE_URL": "http://localhost:8000",
+    "DASHBOARD_PASSWORD": "admin",
+    "WEBHOOK_VERIFY_TOKEN": "change-me",
+    "TIMEZONE": "Asia/Tashkent",
+    "CLAUDE_MODEL": "claude-sonnet-5-5",
+}
+
+
+def _overrides() -> dict:
+    try:
+        return json.loads(OVERRIDES_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def get(key: str) -> str:
+    val = _overrides().get(key) or os.getenv(key) or DEFAULTS.get(key, "")
+    return val.rstrip("/") if key == "PUBLIC_BASE_URL" else val
+
+
+def set_many(values: dict) -> None:
+    data = _overrides()
+    for k, v in values.items():
+        if k in FIELDS and isinstance(v, str):
+            data[k] = v.strip()
+    OVERRIDES_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def masked() -> list[dict]:
+    out = []
+    for key, (label, secret) in FIELDS.items():
+        val = get(key)
+        shown = (val[:4] + "•••" + val[-3:] if len(val) > 10 else "•••") if (secret and val) else val
+        out.append({"key": key, "label": label, "secret": secret, "value": shown, "is_set": bool(val)})
+    return out
+
+
+def admin_ids() -> list[int]:
+    return [int(x) for x in get("TELEGRAM_ADMIN_IDS").replace(" ", "").split(",") if x.strip().lstrip("-").isdigit()]
