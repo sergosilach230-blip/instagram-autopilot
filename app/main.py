@@ -11,7 +11,7 @@ from fastapi import (BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTP
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import oauth, accounts, ai, analytics, booking, calendar_api, content, db, dm, instagram, publisher, settings, telegram_bot, voice
+from . import mcp_server, viewers, oauth, accounts, ai, analytics, booking, calendar_api, content, db, dm, instagram, publisher, settings, telegram_bot, voice
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
 THEME_FILE = settings.CONFIG_DIR / "theme.json"
@@ -72,9 +72,33 @@ def shutdown():
     scheduler.shutdown(wait=False)
 
 
-def auth(x_password: str = Header(default="")):
-    if x_password != settings.get("DASHBOARD_PASSWORD"):
-        raise HTTPException(401, "Неверный пароль")
+def who(x_password: str = Header(default="")) -> dict:
+    """Кто зашёл: хозяин (полный доступ) или наблюдатель (только просмотр)"""
+    if x_password and x_password == settings.get("DASHBOARD_PASSWORD"):
+        return {"role": "admin", "viewer": None}
+    v = viewers.by_password(x_password)
+    if v:
+        return {"role": "viewer", "viewer": v}
+    raise HTTPException(401, "Неверный пароль")
+
+
+def auth(u: dict = Depends(who)):
+    if u["role"] != "admin":
+        raise HTTPException(403, "Только просмотр")
+
+
+def _ids(u: dict) -> list[int] | None:
+    return viewers.page_ids(u["viewer"])
+
+
+def _scope(u: dict, account_id: int):
+    """Какие страницы можно показать: одна выбранная, все разрешённые или все"""
+    ids = _ids(u)
+    if account_id:
+        if ids is not None and account_id not in ids:
+            raise HTTPException(403, "Нет доступа к этой странице")
+        return account_id
+    return ids  # None = все
 
 
 @app.get("/")
@@ -82,21 +106,24 @@ def index():
     return FileResponse(STATIC / "index.html")
 
 
-@app.get("/api/status", dependencies=[Depends(auth)])
-def status():
-    accs = accounts.all_(True)
+@app.get("/api/status")
+def status(u: dict = Depends(who)):
+    accs = [a for a in accounts.all_(True) if _ids(u) is None or a["id"] in _ids(u)]
     return {"instagram_connected": any(instagram.connected(a) for a in accs),
             "pages": len(accs), "pages_connected": sum(instagram.connected(a) for a in accs),
             "ai_available": ai.available(),
             "voice_in": voice.can_transcribe(), "voice_out": voice.can_speak(),
-            "telegram": bool(settings.get("TELEGRAM_BOT_TOKEN")), "timezone": settings.get("TIMEZONE")}
+            "telegram": bool(settings.get("TELEGRAM_BOT_TOKEN")), "timezone": settings.get("TIMEZONE"),
+            "role": u["role"], "viewer_name": (u["viewer"] or {}).get("name", "")}
 
 
 # ---------- Публикации ----------
-@app.get("/api/posts", dependencies=[Depends(auth)])
-def list_posts():
-    return db.rows("SELECT p.*, a.name AS account_name FROM posts p LEFT JOIN accounts a ON a.id=p.account_id "
+@app.get("/api/posts")
+def list_posts(u: dict = Depends(who)):
+    rows = db.rows("SELECT p.*, a.name AS account_name FROM posts p LEFT JOIN accounts a ON a.id=p.account_id "
                    "ORDER BY p.publish_at DESC LIMIT 300")
+    ids = _ids(u)
+    return rows if ids is None else [r for r in rows if r["account_id"] in ids]
 
 
 @app.get("/api/next-slot", dependencies=[Depends(auth)])
@@ -106,9 +133,9 @@ def next_slot(account_id: int = 0, media_type: str = "REELS"):
 
 
 # ---------- Страницы ----------
-@app.get("/api/accounts", dependencies=[Depends(auth)])
-def list_accounts():
-    return [accounts.public(a) for a in accounts.all_()]
+@app.get("/api/accounts")
+def list_accounts(u: dict = Depends(who)):
+    return [accounts.public(a) for a in viewers.allowed_accounts(u["viewer"])]
 
 
 @app.put("/api/accounts", dependencies=[Depends(auth)])
@@ -211,9 +238,11 @@ async def put_replies(request: Request):
     return {"ok": True}
 
 
-@app.get("/api/messages", dependencies=[Depends(auth)])
-def get_messages():
-    return db.rows("SELECT * FROM messages ORDER BY id DESC LIMIT 200")
+@app.get("/api/messages")
+def get_messages(u: dict = Depends(who)):
+    rows = db.rows("SELECT * FROM messages ORDER BY id DESC LIMIT 200")
+    ids = _ids(u)
+    return rows if ids is None else [r for r in rows if r["account_id"] in ids]
 
 
 @app.post("/api/replies/test", dependencies=[Depends(auth)])
@@ -232,9 +261,9 @@ async def test_reply(request: Request):
 
 
 # ---------- Аналитика и референсы ----------
-@app.get("/api/analytics", dependencies=[Depends(auth)])
-def get_analytics(days: int = 30, account_id: int = 0):
-    return analytics.summary(days, account_id or None)
+@app.get("/api/analytics")
+def get_analytics(days: int = 30, account_id: int = 0, u: dict = Depends(who)):
+    return analytics.summary(days, _scope(u, account_id))
 
 
 @app.post("/api/analytics/sync", dependencies=[Depends(auth)])
@@ -250,15 +279,15 @@ def get_advice():
     return {"text": analytics.advice()}
 
 
-@app.get("/api/references", dependencies=[Depends(auth)])
-def get_references():
+@app.get("/api/references")
+def get_references(u: dict = Depends(who)):
     return db.rows("SELECT * FROM refs ORDER BY id DESC LIMIT 50")
 
 
 # ---------- Записи клиентов ----------
-@app.get("/api/bookings", dependencies=[Depends(auth)])
-def get_bookings(account_id: int = 0, days: int = 3650):
-    return booking.report(account_id or None, days)
+@app.get("/api/bookings")
+def get_bookings(account_id: int = 0, days: int = 3650, u: dict = Depends(who)):
+    return booking.report(_scope(u, account_id), days)
 
 
 @app.get("/api/bookings/slots", dependencies=[Depends(auth)])
@@ -294,11 +323,11 @@ def cancel_booking(bid: int):
     return {"ok": True}
 
 
-@app.get("/api/bookings.csv", dependencies=[Depends(auth)])
-def bookings_csv(account_id: int = 0):
+@app.get("/api/bookings.csv")
+def bookings_csv(account_id: int = 0, u: dict = Depends(who)):
     import csv, io
     from fastapi.responses import Response
-    r = booking.report(account_id or None, limit=100000)
+    r = booking.report(_scope(u, account_id), limit=100000)
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=";")
     w.writerow(["Создано", "Страница", "Клиент", "Телефон", "Услуга", "Время", "Источник", "Ссылка", "Как", "Кто записал"])
@@ -308,6 +337,52 @@ def bookings_csv(account_id: int = 0):
                     "бот" if b["created_by"] == "bot" else "вручную"])
     return Response("\ufeff" + buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": "attachment; filename=zapisi.csv"})
+
+
+# ---------- Наблюдатели и коннектор Claude ----------
+@app.get("/api/viewers", dependencies=[Depends(auth)])
+def list_viewers():
+    return [viewers.public(v) for v in viewers.all_()]
+
+
+@app.post("/api/viewers", dependencies=[Depends(auth)])
+async def add_viewer(request: Request):
+    b = await request.json()
+    if not (b.get("name") or "").strip():
+        raise HTTPException(400, "Нужно имя")
+    return viewers.create(b["name"].strip(), b.get("pages") or [])
+
+
+@app.put("/api/viewers/{vid}", dependencies=[Depends(auth)])
+async def edit_viewer(vid: int, request: Request):
+    viewers.update_pages(vid, (await request.json()).get("pages") or [])
+    return {"ok": True}
+
+
+@app.delete("/api/viewers/{vid}", dependencies=[Depends(auth)])
+def del_viewer(vid: int):
+    viewers.delete(vid)
+    return {"ok": True}
+
+
+@app.post("/mcp/{token}")
+async def mcp_endpoint(token: str, request: Request):
+    from fastapi.responses import JSONResponse, Response
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, 400)
+    if isinstance(body, list):
+        out = [r for r in (mcp_server.handle(token, m) for m in body) if r]
+        return JSONResponse(out) if out else Response(status_code=202)
+    res = mcp_server.handle(token, body)
+    return JSONResponse(res) if res else Response(status_code=202)
+
+
+@app.get("/mcp/{token}")
+def mcp_get(token: str):
+    from fastapi.responses import Response
+    return Response(status_code=405, headers={"Allow": "POST"})
 
 
 # ---------- Настройки ----------

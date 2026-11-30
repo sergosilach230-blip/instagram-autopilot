@@ -51,6 +51,10 @@ def _score(r: dict) -> float:
 
 
 def _data(account_id=None) -> list[dict]:
+    if isinstance(account_id, (list, tuple)):
+        ids = list(account_id) or [-1]
+        return db.rows(f"SELECT * FROM media_stats WHERE timestamp != '' AND account_id IN ({','.join('?' * len(ids))})",
+                       tuple(ids))
     if account_id:
         return db.rows("SELECT * FROM media_stats WHERE timestamp != '' AND account_id=?", (account_id,))
     return db.rows("SELECT * FROM media_stats WHERE timestamp != ''")

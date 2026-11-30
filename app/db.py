@@ -105,6 +105,14 @@ CREATE TABLE IF NOT EXISTS dm_history (        -- переписка для ИИ
     account_id INTEGER, sender_id TEXT, role TEXT, content TEXT, data TEXT DEFAULT '',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS viewers (           -- наблюдатели: только просмотр
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    password TEXT NOT NULL,
+    token TEXT NOT NULL,               -- для коннектора Claude
+    pages TEXT DEFAULT '',             -- id страниц через запятую, пусто = все
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS refs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     source TEXT DEFAULT '',

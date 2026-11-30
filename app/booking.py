@@ -187,7 +187,11 @@ def report(account_id: int | None = None, days: int = 3650, limit: int = 50) -> 
     since = (datetime.utcnow() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
     q = "SELECT * FROM bookings WHERE status='booked' AND created_at >= ?"
     args = [since]
-    if account_id:
+    if isinstance(account_id, (list, tuple)):
+        ids = list(account_id) or [-1]
+        q += f" AND account_id IN ({','.join('?' * len(ids))})"
+        args += ids
+    elif account_id:
         q += " AND account_id=?"
         args.append(account_id)
     rows = db.rows(q + " ORDER BY created_at DESC", tuple(args))

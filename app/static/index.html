@@ -27,13 +27,13 @@
     <button data-tab="dm">Директ</button>
     <button data-tab="bookings">Записи</button>
     <button data-tab="stats">Аналитика</button>
-    <button data-tab="look">Вид</button>
-    <button data-tab="settings">⚙︎</button>
+    <button data-tab="look" data-admin>Вид</button>
+    <button data-tab="settings" data-admin>⚙︎</button>
   </nav>
 
   <!-- Посты -->
   <section id="tab-posts" class="tab">
-    <div class="card">
+    <div class="card" data-admin>
       <h2>Новая публикация</h2>
       <label class="muted">Страница</label>
       <select id="acc"></select>
@@ -56,7 +56,7 @@
 
   <!-- Директ -->
   <section id="tab-dm" class="tab hidden">
-    <div class="card">
+    <div class="card" data-admin>
       <h2>Автоответы</h2>
       <label class="row"><input id="dm-enabled" type="checkbox"> Отвечать автоматически</label>
       <label class="muted">Голосовые ответы</label>
@@ -79,7 +79,7 @@
       <textarea id="ai-instr" rows="4"></textarea>
       <button onclick="saveRules()">Сохранить</button>
     </div>
-    <div class="card">
+    <div class="card" data-admin>
       <h2>Проверить ответ</h2>
       <input id="test-text" placeholder="Например: сколько стоит?">
       <label class="row"><input id="test-voice" type="checkbox"> Как будто клиент прислал голосовое</label>
@@ -110,7 +110,7 @@
       <h2>Последние записи</h2>
       <div id="book-list"></div>
     </div>
-    <div class="card">
+    <div class="card" data-admin>
       <h2>Добавить запись вручную</h2>
       <p class="muted">Если клиент записался по телефону — чтобы статистика была полной.</p>
       <select id="mb-acc"></select>
@@ -133,7 +133,7 @@
       <select id="stats-acc" onchange="loadStats()"></select>
       <div class="row between">
         <h2>За 30 дней</h2>
-        <button class="small ghost" onclick="syncStats()">Обновить</button>
+        <button class="small ghost" onclick="syncStats()" data-admin>Обновить</button>
       </div>
       <div id="kpis" class="kpis"></div>
       <p id="best" class="muted"></p>
@@ -144,7 +144,7 @@
     </div>
     <div class="card">
       <h2>Что снимать дальше</h2>
-      <button class="ghost" onclick="getAdvice()">💡 Получить идеи от ИИ</button>
+      <button class="ghost" onclick="getAdvice()" data-admin>💡 Получить идеи от ИИ</button>
       <div id="advice" class="pre"></div>
     </div>
     <div class="card">
@@ -182,6 +182,14 @@
       <p class="muted">У каждой страницы свой ID, токен, тема и окно публикаций (например, каждый час с 9 до 22).</p>
       <div id="pages"></div>
       <button class="ghost" onclick="addPage()">+ Добавить страницу</button>
+    </div>
+    <div class="card">
+      <h2>👀 Наблюдатели</h2>
+      <p class="muted">Человек видит статистику, записи, план и директ выбранных страниц, но ничего не может менять. Можно подключить его Claude.</p>
+      <div id="viewers"></div>
+      <input id="v-name" placeholder="Имя (например, Алишер — маркетолог)">
+      <div id="v-pages"></div>
+      <button class="ghost" onclick="addViewer()">+ Добавить наблюдателя</button>
     </div>
     <div class="card">
       <h2>Ключи и доступы</h2>

@@ -84,9 +84,9 @@ async function loadPosts() {
       <p class="st-${p.status}">${STATUS_RU[p.status]}</p>
       ${p.error ? `<p class="muted">${esc(p.error)}</p>` : ""}
       <p class="muted">${esc(p.caption).slice(0, 90)}</p>
-      ${p.status === "pending" ? `<button class="small" onclick="approvePost(${p.id})">Одобрить</button>` : ""}
-      ${p.status !== "published" ? `<button class="small" onclick="publishNow(${p.id})">Сейчас</button>` : ""}
-      <button class="small danger" onclick="delPost(${p.id})">Удалить</button>
+      ${p.status === "pending" ? `<button class="small" data-admin onclick="approvePost(${p.id})">Одобрить</button>` : ""}
+      ${p.status !== "published" ? `<button class="small" data-admin onclick="publishNow(${p.id})">Сейчас</button>` : ""}
+      <button class="small danger" data-admin onclick="delPost(${p.id})">Удалить</button>
     </div></div>`;
   }).join("") : `<p class="muted">Пока нет запланированных публикаций</p>`;
 }
@@ -247,7 +247,7 @@ async function loadBookings() {
   $("book-list").innerHTML = r.recent.map((b) => `<div class="msg">
     <div>👤 ${esc(b.client_name)} ${esc(b.phone)} · ${esc(b.service)}</div>
     <div class="muted">📅 ${new Date(b.start_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })} · ${esc(b.account)} · ${esc(b.source)} ${b.via_voice ? "· 🎤" : ""} ${b.created_by === "manual" ? "· вручную" : ""}</div>
-    <button class="small danger" style="margin-top:6px" onclick="cancelBooking(${b.id})">Отменить</button></div>`).join("") || `<p class="muted">—</p>`;
+    <button class="small danger" data-admin style="margin-top:6px" onclick="cancelBooking(${b.id})">Отменить</button></div>`).join("") || `<p class="muted">—</p>`;
 }
 async function cancelBooking(id) { if (confirm("Отменить запись?")) { await api(`/api/bookings/${id}`, { method: "DELETE" }); loadBookings(); } }
 async function addBooking() {
@@ -312,6 +312,28 @@ async function connectPage(id) {
 }
 async function delPage(id) { if (confirm("Удалить страницу?")) { await api(`/api/accounts/${id}`, { method: "DELETE" }); await loadAccounts(); renderPages(); } }
 
+// ---------- Наблюдатели ----------
+async function loadViewers() {
+  const vs = await api("/api/viewers");
+  $("viewers").innerHTML = vs.map((v) => `<div class="msg">
+    <div><b>${esc(v.name)}</b> · страницы: ${esc(v.pages ? v.pages_names.join(", ") : "все")}</div>
+    <div class="muted">Пароль для входа в панель:</div><div class="copy">${esc(v.password)}</div>
+    <div class="muted">Ссылка-коннектор для его Claude (Настройки → Коннекторы → Добавить свой коннектор):</div>
+    <div class="copy">${esc(v.mcp_url)}</div>
+    <button class="small" onclick="copyText('${esc(v.mcp_url)}')">Скопировать ссылку</button>
+    <button class="small danger" onclick="delViewer(${v.id})">Удалить</button></div>`).join("") || `<p class="muted">Пока никого.</p>`;
+  const accs = await api("/api/accounts");
+  $("v-pages").innerHTML = `<p class="muted">Какие страницы показывать (ничего не отмечено — все):</p>` +
+    accs.map((a) => `<label class="row"><input type="checkbox" data-vp="${a.id}"> ${esc(a.name)}</label>`).join("");
+}
+async function addViewer() {
+  const pages = [...document.querySelectorAll("[data-vp]:checked")].map((el) => +el.dataset.vp);
+  await api("/api/viewers", json("POST", { name: $("v-name").value, pages }));
+  $("v-name").value = ""; toast("Наблюдатель добавлен"); loadViewers();
+}
+async function delViewer(id) { if (confirm("Удалить наблюдателя? Его пароль и ссылка перестанут работать.")) { await api(`/api/viewers/${id}`, { method: "DELETE" }); loadViewers(); } }
+function copyText(t) { try { navigator.clipboard.writeText(t); toast("Скопировано"); } catch (e) { toast("Скопируйте вручную"); } }
+
 // ---------- Навигация и вход ----------
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("active", x === b));
@@ -319,7 +341,7 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
   if (b.dataset.tab === "dm") loadMessages();
   if (b.dataset.tab === "stats") loadStats();
   if (b.dataset.tab === "bookings") loadBookings();
-  if (b.dataset.tab === "settings") { loadSettings(); loadAccounts().then(renderPages); }
+  if (b.dataset.tab === "settings") { loadSettings(); loadAccounts().then(renderPages); loadViewers(); }
 }));
 function showLogin() { $("login").classList.remove("hidden"); $("app").classList.add("hidden"); }
 async function login() {
@@ -331,10 +353,13 @@ async function start() {
   try {
     const s = await api("/api/status");
     $("status").textContent = s.pages ? `● Страниц: ${s.pages_connected}/${s.pages}` : "○ Instagram не подключён";
-    $("status").onclick = () => document.querySelector('nav button[data-tab="settings"]').click();
+    $("status").onclick = () => s.role === "admin" && document.querySelector('nav button[data-tab="settings"]').click();
+    document.body.classList.toggle("viewer", s.role === "viewer");
+    if (s.role === "viewer") $("tagline").textContent = `👀 ${s.viewer_name} · только просмотр`;
     $("login").classList.add("hidden");
     $("app").classList.remove("hidden");
-    loadAccounts(); loadPosts(); loadRules();
+    loadAccounts(); loadPosts();
+    if (s.role === "admin") loadRules(); else loadMessages();
   } catch (e) {}
 }
 const d = new Date(Date.now() + 3600e3);
