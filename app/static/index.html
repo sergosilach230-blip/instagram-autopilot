@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Instagram Autopilot</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="brand">Autopilot</h1>
+    <p id="tagline" class="muted"></p>
+  </div>
+  <span id="status" class="pill">…</span>
+</header>
+
+<section id="login" class="card hidden">
+  <h2>Вход</h2>
+  <input id="password" type="password" placeholder="Пароль панели">
+  <button onclick="login()">Войти</button>
+</section>
+
+<main id="app" class="hidden">
+  <nav>
+    <button data-tab="posts" class="active">Посты</button>
+    <button data-tab="dm">Директ</button>
+    <button data-tab="look">Вид</button>
+  </nav>
+
+  <!-- Посты -->
+  <section id="tab-posts" class="tab">
+    <div class="card">
+      <h2>Новая публикация</h2>
+      <input id="file" type="file" accept="image/jpeg,image/png,video/mp4,video/quicktime">
+      <select id="mtype">
+        <option value="IMAGE">Фото в ленту</option>
+        <option value="REELS">Reels (видео)</option>
+        <option value="STORIES">Сторис</option>
+      </select>
+      <textarea id="caption" rows="4" placeholder="Подпись и хэштеги"></textarea>
+      <label class="muted">Когда опубликовать</label>
+      <input id="when" type="datetime-local">
+      <button onclick="addPost()">Запланировать</button>
+    </div>
+    <div id="posts"></div>
+  </section>
+
+  <!-- Директ -->
+  <section id="tab-dm" class="tab hidden">
+    <div class="card">
+      <h2>Автоответы</h2>
+      <label class="row"><input id="dm-enabled" type="checkbox"> Отвечать автоматически</label>
+      <div id="rules"></div>
+      <button class="ghost" onclick="addRule()">+ Правило</button>
+      <label class="muted">Ответ, если ничего не подошло</label>
+      <textarea id="default-reply" rows="3"></textarea>
+      <label class="row"><input id="ai-enabled" type="checkbox"> Отвечать с помощью ИИ, если правило не подошло</label>
+      <label class="muted">Инструкция для ИИ</label>
+      <textarea id="ai-instr" rows="3"></textarea>
+      <button onclick="saveRules()">Сохранить</button>
+    </div>
+    <div class="card">
+      <h2>Проверить ответ</h2>
+      <input id="test-text" placeholder="Например: сколько стоит?">
+      <button class="ghost" onclick="testReply()">Проверить</button>
+      <p id="test-out" class="muted"></p>
+    </div>
+    <div class="card">
+      <h2>Последние сообщения</h2>
+      <div id="messages"></div>
+    </div>
+  </section>
+
+  <!-- Оформление -->
+  <section id="tab-look" class="tab hidden">
+    <div class="card">
+      <h2>Изменить вид словами</h2>
+      <textarea id="look-request" rows="3" placeholder="Например: сделай светлую тему с бирюзовыми кнопками"></textarea>
+      <button onclick="restyle()">Применить</button>
+    </div>
+    <div class="card">
+      <h2>Вручную</h2>
+      <label class="muted">Название</label><input id="t-brand">
+      <label class="muted">Подзаголовок</label><input id="t-tagline">
+      <div id="t-colors" class="colors"></div>
+      <label class="muted">Скругление углов</label>
+      <input id="t-radius" type="range" min="0" max="28">
+      <button onclick="saveTheme()">Сохранить</button>
+    </div>
+  </section>
+</main>
+<div id="toast" class="hidden"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
