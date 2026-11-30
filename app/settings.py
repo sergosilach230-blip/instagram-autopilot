@@ -43,7 +43,7 @@ FIELDS = {
 }
 
 DEFAULTS = {
-    "GRAPH_VERSION": "v25.0",
+    "GRAPH_VERSION": "v27.0",
     "META_LOGIN_MODE": "unified",
     "PUBLIC_BASE_URL": "http://localhost:8000",
     "DASHBOARD_PASSWORD": "admin",
