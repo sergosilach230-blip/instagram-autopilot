@@ -30,6 +30,8 @@ FIELDS = {
     "OPENAI_API_KEY": ("OpenAI: ключ (распознавание голосовых)", True),
     "ELEVENLABS_API_KEY": ("ElevenLabs: ключ (ответы голосом)", True),
     "ELEVENLABS_VOICE_ID": ("ElevenLabs: ID вашего голоса", False),
+    "GOOGLE_SERVICE_ACCOUNT_JSON": ("Google: ключ сервисного аккаунта (JSON целиком)", True),
+    "GOOGLE_SHEET_ID": ("Google Таблица для записей: ID (из ссылки)", False),
     "TELEGRAM_BOT_TOKEN": ("Telegram: токен бота (от @BotFather)", True),
     "TELEGRAM_ADMIN_IDS": ("Telegram: ID хозяев бота (одобряют посты)", False),
     "TELEGRAM_CHAT_IDS": ("Telegram: ID чатов с видео (добавляются сами)", False),

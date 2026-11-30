@@ -25,6 +25,7 @@
   <nav>
     <button data-tab="posts" class="active">Посты</button>
     <button data-tab="dm">Директ</button>
+    <button data-tab="bookings">Записи</button>
     <button data-tab="stats">Аналитика</button>
     <button data-tab="look">Вид</button>
     <button data-tab="settings">⚙︎</button>
@@ -69,6 +70,11 @@
       <label class="muted">Ответ, если ничего не подошло</label>
       <textarea id="default-reply" rows="3"></textarea>
       <label class="row"><input id="ai-enabled" type="checkbox"> Отвечать с помощью ИИ, если правило не подошло</label>
+      <label class="row"><input id="booking-agent" type="checkbox"> ИИ-администратор: сам записывает клиентов в календарь</label>
+      <label class="muted">Кодовые слова в комментариях → бот пишет человеку в директ (через запятую)</label>
+      <input id="comment-kw">
+      <label class="muted">Что написать в директ после комментария</label>
+      <textarea id="comment-text" rows="2"></textarea>
       <label class="muted">Инструкция для ИИ (цены, адрес, график — всё, что ему нужно знать)</label>
       <textarea id="ai-instr" rows="4"></textarea>
       <button onclick="saveRules()">Сохранить</button>
@@ -84,6 +90,40 @@
     <div class="card">
       <h2>Последние сообщения</h2>
       <div id="messages"></div>
+    </div>
+  </section>
+
+  <!-- Записи -->
+  <section id="tab-bookings" class="tab hidden">
+    <select id="book-acc" onchange="loadBookings()"></select>
+    <div class="card">
+      <h2>Записи клиентов</h2>
+      <div id="book-kpis" class="kpis"></div>
+      <p id="book-since" class="muted"></p>
+      <button class="ghost" onclick="downloadCsv()">⬇️ Скачать таблицу (Excel)</button>
+    </div>
+    <div class="card">
+      <h2>С каких публикаций записались</h2>
+      <div id="book-pubs"></div>
+    </div>
+    <div class="card">
+      <h2>Последние записи</h2>
+      <div id="book-list"></div>
+    </div>
+    <div class="card">
+      <h2>Добавить запись вручную</h2>
+      <p class="muted">Если клиент записался по телефону — чтобы статистика была полной.</p>
+      <select id="mb-acc"></select>
+      <input id="mb-name" placeholder="Имя клиента">
+      <input id="mb-phone" placeholder="Телефон">
+      <input id="mb-service" placeholder="Услуга">
+      <input id="mb-start" type="datetime-local">
+      <select id="mb-kind">
+        <option value="direct">Откуда: не знаю</option><option value="reel">Reels</option><option value="post">Пост</option>
+        <option value="story">Сторис</option><option value="ad">Реклама</option><option value="link">Ссылка</option>
+      </select>
+      <input id="mb-title" placeholder="Какая публикация/реклама (по желанию)">
+      <button onclick="addBooking()">Записать</button>
     </div>
   </section>
 
@@ -148,6 +188,7 @@
       <p class="muted">Заполнено — показано звёздочками. Чтобы поменять, впишите новое значение.</p>
       <div id="fields"></div>
       <p class="muted">Адрес вебхука для Meta: <b id="webhook-url"></b></p>
+      <p class="muted" id="google-email"></p>
       <button onclick="saveSettings()">Сохранить</button>
     </div>
     <div class="card">

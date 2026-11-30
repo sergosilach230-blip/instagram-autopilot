@@ -4,7 +4,7 @@ import hmac
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from . import accounts, ai, db, instagram, settings, voice
+from . import accounts, ai, attribution, booking, db, instagram, settings, voice
 
 log = logging.getLogger("dm")
 REPLIES_FILE = settings.CONFIG_DIR / "replies.json"
@@ -78,6 +78,9 @@ def handle_event(event: dict, entry_id: str = "") -> None:
     acc = accounts.by_ig(recipient) or accounts.by_ig(entry_id) or accounts.default()
     if not sender or not acc or sender == acc.get("ig_user_id"):
         return
+    src = attribution.detect(event)
+    if src:
+        attribution.remember(acc["id"], sender, src)
     text, is_voice = msg.get("text", ""), False
     audio = _audio_url(msg)
     if audio:
@@ -90,7 +93,17 @@ def handle_event(event: dict, entry_id: str = "") -> None:
     if not text and not is_voice:
         return
 
-    reply, source = choose_reply(sender, text, is_voice, acc) if text else ("", "skipped")
+    cfg = load_rules()
+    use_agent = (cfg.get("enabled", True) and cfg.get("booking_agent", True) and acc.get("booking_enabled", 1)
+                 and ai.available() and text)
+    if use_agent:
+        try:
+            reply, source = booking.agent_reply(acc, sender, text, cfg.get("ai_instructions", ""), is_voice), "ai"
+        except Exception as e:
+            log.error("ИИ-администратор не ответил: %s", e)
+            reply, source = choose_reply(sender, text, is_voice, acc)
+    else:
+        reply, source = choose_reply(sender, text, is_voice, acc) if text else ("", "skipped")
     if is_voice and not text:  # голосовое без расшифровки
         reply, source = load_rules().get("default_reply", ""), "default"
 
@@ -112,10 +125,43 @@ def handle_event(event: dict, entry_id: str = "") -> None:
                (acc["id"], sender, text or "🎤 (голосовое)", reply, source, int(is_voice), int(voiced)))
 
 
+def handle_comment(entry_id: str, value: dict) -> None:
+    """Комментарий с кодовым словом → личное сообщение человеку + запоминаем публикацию как источник"""
+    acc = accounts.by_ig(entry_id) or accounts.default()
+    frm = value.get("from") or {}
+    if not acc or not frm.get("id") or frm.get("id") == acc.get("ig_user_id"):
+        return
+    cfg = load_rules()
+    words = [w.lower() for w in cfg.get("comment_keywords", []) if w]
+    text = (value.get("text") or "").lower()
+    media = value.get("media") or {}
+    if not words or not any(w in text for w in words):
+        return
+    attribution.remember(acc["id"], frm["id"], {"kind": "comment", "media_id": str(media.get("id", "")),
+                                                "url": "", "ad_id": str(media.get("ad_id", "")),
+                                                "title": media.get("ad_title", "")}, frm.get("username", ""))
+    reply = cfg.get("comment_dm_text") or "Здравствуйте! Подскажите, на какую услугу и день хотите записаться?"
+    try:
+        instagram.private_reply(acc, value.get("id") or value.get("comment_id"), reply)
+        db.execute("INSERT INTO messages(account_id, sender_id, text, reply, source) VALUES(?,?,?,?,?)",
+                   (acc["id"], frm["id"], f"💬 комментарий: {value.get('text', '')}", reply, "comment"))
+    except Exception as e:
+        log.error("Не ответил на комментарий: %s", e)
+
+
 def handle_webhook(payload: dict) -> None:
     for entry in payload.get("entry", []):
+        eid = str(entry.get("id", ""))
         for event in entry.get("messaging", []):
             try:
-                handle_event(event, str(entry.get("id", "")))
+                handle_event(event, eid)
             except Exception as e:
                 log.error("Ошибка обработки сообщения: %s", e)
+        changes = entry.get("changes") or ([{"field": entry["field"], "value": entry.get("value", {})}]
+                                           if entry.get("field") else [])
+        for ch in changes:
+            if ch.get("field") == "comments":
+                try:
+                    handle_comment(eid, ch.get("value") or {})
+                except Exception as e:
+                    log.error("Ошибка обработки комментария: %s", e)

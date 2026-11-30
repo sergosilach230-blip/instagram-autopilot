@@ -134,6 +134,9 @@ function collectRules() {
   RULES.default_reply = $("default-reply").value;
   RULES.ai_instructions = $("ai-instr").value;
   RULES.voice_mode = $("voice-mode").value;
+  RULES.booking_agent = $("booking-agent").checked;
+  RULES.comment_keywords = $("comment-kw").value.split(",").map((x) => x.trim()).filter(Boolean);
+  RULES.comment_dm_text = $("comment-text").value;
 }
 function addRule() { collectRules(); RULES.rules.push({ keywords: [], reply: "" }); renderRules(); }
 function delRule(i) { collectRules(); RULES.rules.splice(i, 1); renderRules(); }
@@ -144,6 +147,9 @@ async function loadRules() {
   $("default-reply").value = RULES.default_reply;
   $("ai-instr").value = RULES.ai_instructions;
   $("voice-mode").value = RULES.voice_mode || "mirror";
+  $("booking-agent").checked = RULES.booking_agent !== false;
+  $("comment-kw").value = (RULES.comment_keywords || []).join(", ");
+  $("comment-text").value = RULES.comment_dm_text || "";
   renderRules();
 }
 async function saveRules() { collectRules(); await api("/api/replies", json("PUT", RULES)); toast("Сохранено"); }
@@ -199,6 +205,7 @@ async function loadSettings() {
   $("fields").innerHTML = SETTINGS.fields.map((f) => `<label class="muted">${esc(f.label)}</label>
     <input data-field="${f.key}" ${f.secret ? 'type="text" autocomplete="off"' : ""} placeholder="${f.is_set ? "" : "не задано"}" value="${esc(f.value)}">`).join("");
   $("webhook-url").textContent = SETTINGS.webhook_url;
+  $("google-email").innerHTML = SETTINGS.google_email ? `Откройте доступ к Google Календарю и Таблице для: <b>${esc(SETTINGS.google_email)}</b> (права «Вносить изменения»)` : "";
   const c = SETTINGS.content;
   $("c-keywords").value = (c.keywords || []).join(", ");
   $("c-hashtags").value = (c.hashtags || []).join(" ");
@@ -226,16 +233,49 @@ async function saveSettings() {
   loadSettings(); start();
 }
 
+// ---------- Записи ----------
+async function loadBookings() {
+  const r = await api(`/api/bookings?account_id=${$("book-acc").value || 0}`);
+  $("book-kpis").innerHTML = [["Всего", r.total], ["Записал бот", r.by_bot], ["Через голосовые", r.via_voice]]
+    .map(([k, v]) => `<div class="kpi"><b>${num(v)}</b><span>${k}</span></div>`).join("");
+  $("book-since").textContent = r.automation_start ? `Автоматизация записывает с ${r.automation_start.slice(0, 10)}` : "";
+  $("book-pubs").innerHTML = r.by_publication.length ? r.by_publication.map((p) => `<div class="msg">
+    <div><b>${p.count}</b> зап. · ${esc(p.account)} · ${esc(p.label)}</div>
+    ${p.voice ? `<div class="muted">из них голосом: ${p.voice}</div>` : ""}
+    ${p.url ? `<a href="${esc(p.url)}" target="_blank" style="color:var(--accent);font-size:13px">Открыть публикацию</a>` : ""}</div>`).join("")
+    : `<p class="muted">Записей пока нет.</p>`;
+  $("book-list").innerHTML = r.recent.map((b) => `<div class="msg">
+    <div>👤 ${esc(b.client_name)} ${esc(b.phone)} · ${esc(b.service)}</div>
+    <div class="muted">📅 ${new Date(b.start_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })} · ${esc(b.account)} · ${esc(b.source)} ${b.via_voice ? "· 🎤" : ""} ${b.created_by === "manual" ? "· вручную" : ""}</div>
+    <button class="small danger" style="margin-top:6px" onclick="cancelBooking(${b.id})">Отменить</button></div>`).join("") || `<p class="muted">—</p>`;
+}
+async function cancelBooking(id) { if (confirm("Отменить запись?")) { await api(`/api/bookings/${id}`, { method: "DELETE" }); loadBookings(); } }
+async function addBooking() {
+  await api("/api/bookings", json("POST", { account_id: +$("mb-acc").value, client_name: $("mb-name").value, phone: $("mb-phone").value,
+    service: $("mb-service").value, start: $("mb-start").value, source_kind: $("mb-kind").value, source_title: $("mb-title").value }));
+  toast("Записано"); ["mb-name", "mb-phone", "mb-service", "mb-title"].forEach((i) => ($(i).value = "")); loadBookings();
+}
+async function downloadCsv() {
+  const r = await fetch(`/api/bookings.csv?account_id=${$("book-acc").value || 0}`, { headers: { "X-Password": PASS } });
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement("a"); a.href = url; a.download = "zapisi.csv"; a.click();
+}
+
 // ---------- Страницы ----------
 let ACCS = [];
 const PAGE_FIELDS = [["name", "Название (например perm.men)"], ["ig_user_id", "Instagram ID"], ["token", "Токен доступа"],
   ["topic", "О чём страница (для подбора видео)"], ["keywords", "Ключевые слова (через запятую)"],
   ["hashtags", "Хэштеги (через пробел)"], ["caption_style", "Стиль подписей"]];
+const BOOK_FIELDS = [["address", "Адрес салона"], ["manager_tg", "Менеджер в Telegram (@ник)"],
+  ["calendar_id", "Google Календарь: ID (по желанию)"], ["work_start", "Работаем с", "time"], ["work_end", "до", "time"],
+  ["work_days", "Рабочие дни (1=пн … 7=вс, через запятую)"]];
 async function loadAccounts() {
   ACCS = await api("/api/accounts");
   const opts = ACCS.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("");
   $("acc").innerHTML = opts || `<option value="0">— сначала добавьте страницу в ⚙︎ —</option>`;
   $("stats-acc").innerHTML = `<option value="0">Все страницы</option>` + opts;
+  $("book-acc").innerHTML = `<option value="0">Все страницы</option>` + opts;
+  $("mb-acc").innerHTML = opts;
 }
 function renderPages() {
   $("pages").innerHTML = ACCS.map((a, i) => `<details class="rule" ${a.id ? "" : "open"}>
@@ -247,11 +287,16 @@ function renderPages() {
     </div>
     <label class="muted">Шаг (минут между публикациями)</label><input type="number" min="5" data-p="${i}" data-k="interval_min" value="${a.interval_min}">
     <label class="row"><input type="checkbox" data-p="${i}" data-k="enabled" ${a.enabled ? "checked" : ""}> Включена</label>
+    <h2 style="margin-top:14px">📅 Запись клиентов</h2>
+    <label class="row"><input type="checkbox" data-p="${i}" data-k="booking_enabled" ${a.booking_enabled !== 0 ? "checked" : ""}> Бот записывает клиентов из директа</label>
+    <label class="muted">Услуги — по строке: «Название — минут — цена»</label>
+    <textarea rows="3" data-p="${i}" data-k="services" placeholder="Химия — 120 — 1 500 000 сум">${esc(a.services || "")}</textarea>
+    ${BOOK_FIELDS.map(([k, l, t]) => `<label class="muted">${l}</label><input ${t ? `type="${t}"` : ""} data-p="${i}" data-k="${k}" value="${esc(a[k] ?? "")}">`).join("")}
     <button class="small" onclick="savePage(${i})">Сохранить</button>
     ${a.id ? `<button class="small danger" onclick="delPage(${a.id})">Удалить</button>` : ""}
   </details>`).join("") || `<p class="muted">Страниц пока нет.</p>`;
 }
-function addPage() { ACCS.push({ name: "", window_start: "09:00", window_end: "22:00", interval_min: 60, enabled: 1 }); renderPages(); }
+function addPage() { ACCS.push({ name: "", window_start: "09:00", window_end: "22:00", interval_min: 60, enabled: 1, booking_enabled: 1, work_start: "10:00", work_end: "20:00", work_days: "1,2,3,4,5,6" }); renderPages(); }
 async function savePage(i) {
   const a = { id: ACCS[i].id };
   document.querySelectorAll(`[data-p="${i}"]`).forEach((el) => (a[el.dataset.k] = el.type === "checkbox" ? (el.checked ? 1 : 0) : el.value));
@@ -268,6 +313,7 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== `tab-${b.dataset.tab}`));
   if (b.dataset.tab === "dm") loadMessages();
   if (b.dataset.tab === "stats") loadStats();
+  if (b.dataset.tab === "bookings") loadBookings();
   if (b.dataset.tab === "settings") { loadSettings(); loadAccounts().then(renderPages); }
 }));
 function showLogin() { $("login").classList.remove("hidden"); $("app").classList.add("hidden"); }

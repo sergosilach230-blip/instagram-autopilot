@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import httpx
-from . import (accounts, ai, analytics, content, db, media_tools, publisher, references, settings, voice)
+from . import (accounts, ai, analytics, attribution, booking, content, db, media_tools, publisher, references, settings, voice)
 
 log = logging.getLogger("telegram")
 MAX_BOT_FILE = 20 * 1024 * 1024  # Telegram отдаёт ботам файлы до 20 МБ
@@ -33,7 +33,8 @@ HELP = """👋 Я автопилот Instagram.
 • «окно для perm.men с 9 до 22 каждый час» — постоянное расписание
 • «не выкладывай»
 
-Команды: /pages /plan /queue /groups /report /week /ideas
+Команды: /bookings /pages /plan /queue /groups /report /week /ideas
+📅 Спросите: «сколько записей с hair couture» — покажу, с каких публикаций пришли клиенты.
 
 📤 Старые видео из группы (до моего подключения) Telegram мне не показывает — перешлите их мне в личку.
 
@@ -434,6 +435,8 @@ def handle_command(chat_id: int, text: str) -> None:
     cmd = text.split()[0].split("@")[0].lower()
     if cmd in ("/start", "/help"):
         send(chat_id, HELP)
+    elif cmd == "/bookings":
+        send(chat_id, booking.report_text())
     elif cmd == "/groups":
         send(chat_id, chats_text())
     elif cmd == "/queue":
@@ -577,12 +580,16 @@ def answer_question(chat_id: int, text: str) -> None:
         handle_command(chat_id, "/plan")
     elif re.search(r"страниц|аккаунт|профил", t):
         handle_command(chat_id, "/pages")
+    elif re.search(r"запис|клиент", t):
+        acc = next((a for a in accounts.all_() if a["name"].lower().split(".")[0] in t.replace(" ", "")
+                    or a["name"].lower().replace(".", " ") in t or a["name"].lower() in t), None)
+        send(chat_id, booking.report_text(acc["id"] if acc else None))
     elif re.search(r"отчёт|отчет|статист|аналитик", t):
         handle_command(chat_id, "/report")
     elif re.search(r"иде|что снимать", t):
         handle_command(chat_id, "/ideas")
     else:
-        send(chat_id, "Я понимаю: «в каких ты группах», «какие видео ждут», «план», «страницы», «отчёт», "
+        send(chat_id, "Я понимаю: «сколько записей с perm.men», «в каких ты группах», «какие видео ждут», «план», «страницы», «отчёт», "
                       "«идеи», а также просьбы вроде «сторис на perm.men с 18 до 20». /help — подсказка.")
 
 
@@ -592,8 +599,16 @@ def _on_publish(post: dict, acc: dict | None, ok: bool, err: str) -> None:
     notify_admins(f"✅ {kind} вышел на {name}" if ok else f"⚠️ {kind} на {name} не вышел: {err}")
 
 
+def _on_booked(acc: dict, b: dict) -> None:
+    when = _fmt(b["start_at"])
+    how = "🎤 голосом" if b["via_voice"] else "💬 текстом"
+    notify_admins(f"📅 Новая запись на {acc['name']}\n👤 {b['client_name']} {b['phone']}\n💇 {b['service']} — {when}\n"
+                  f"📍 Откуда: {attribution.label(b)} ({how})" + (f"\n{b['source_url']}" if b["source_url"] else ""))
+
+
 def run_forever() -> None:
     publisher.on_result = _on_publish
+    booking.on_booked = _on_booked
     offset = 0
     while True:
         if not settings.get("TELEGRAM_BOT_TOKEN"):

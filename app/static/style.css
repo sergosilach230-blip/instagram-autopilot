@@ -57,3 +57,7 @@ nav button { padding: 11px 4px; font-size: 14px; }
 audio { width: 100%; margin-top: 8px; }
 details summary { cursor: pointer; padding: 6px 0; }
 .st-pending { color: var(--accent); }
+nav { overflow-x: auto; scrollbar-width: none; }
+nav::-webkit-scrollbar { display: none; }
+nav button { flex: 0 0 auto; width: auto; padding: 11px 14px; }
+#tab-bookings > select, #tab-stats > select { margin-top: 0; }

@@ -11,7 +11,7 @@ from fastapi import (BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTP
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import accounts, ai, analytics, content, db, dm, instagram, publisher, settings, telegram_bot, voice
+from . import accounts, ai, analytics, booking, calendar_api, content, db, dm, instagram, publisher, settings, telegram_bot, voice
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
 THEME_FILE = settings.CONFIG_DIR / "theme.json"
@@ -233,10 +233,65 @@ def get_references():
     return db.rows("SELECT * FROM refs ORDER BY id DESC LIMIT 50")
 
 
+# ---------- Записи клиентов ----------
+@app.get("/api/bookings", dependencies=[Depends(auth)])
+def get_bookings(account_id: int = 0, days: int = 3650):
+    return booking.report(account_id or None, days)
+
+
+@app.get("/api/bookings/slots", dependencies=[Depends(auth)])
+def get_slots(account_id: int, date: str, service: str = ""):
+    acc = accounts.get(account_id)
+    if not acc:
+        raise HTTPException(404, "Нет такой страницы")
+    try:
+        return {"free": booking.free_slots(acc, date, service)}
+    except Exception as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/bookings", dependencies=[Depends(auth)])
+async def add_booking(request: Request):
+    """Ручная запись (например, клиент позвонил) — тоже попадает в таблицу"""
+    b = await request.json()
+    acc = accounts.get(b.get("account_id"))
+    if not acc:
+        raise HTTPException(400, "Выберите страницу")
+    src = {"kind": b.get("source_kind") or "direct", "title": b.get("source_title", ""), "url": b.get("source_url", ""),
+           "media_id": "", "ad_id": ""}
+    res = booking.book(acc, "", b.get("client_name", ""), b.get("phone", ""), b.get("service", ""),
+                       b.get("start", ""), created_by="manual", source=src)
+    if not res["ok"]:
+        raise HTTPException(400, res["error"])
+    return res
+
+
+@app.delete("/api/bookings/{bid}", dependencies=[Depends(auth)])
+def cancel_booking(bid: int):
+    db.execute("UPDATE bookings SET status='cancelled' WHERE id=?", (bid,))
+    return {"ok": True}
+
+
+@app.get("/api/bookings.csv", dependencies=[Depends(auth)])
+def bookings_csv(account_id: int = 0):
+    import csv, io
+    from fastapi.responses import Response
+    r = booking.report(account_id or None, limit=100000)
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";")
+    w.writerow(["Создано", "Страница", "Клиент", "Телефон", "Услуга", "Время", "Источник", "Ссылка", "Как", "Кто записал"])
+    for b in r["recent"]:
+        w.writerow([b["created_at"], b["account"], b["client_name"], b["phone"], b["service"], b["start_at"][:16],
+                    b["source"], b["source_url"], "голосом" if b["via_voice"] else "текстом",
+                    "бот" if b["created_by"] == "bot" else "вручную"])
+    return Response("\ufeff" + buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=zapisi.csv"})
+
+
 # ---------- Настройки ----------
 @app.get("/api/settings", dependencies=[Depends(auth)])
 def get_settings():
-    return {"fields": settings.masked(), "content": content.load(),
+    return {"fields": settings.masked(), "content": content.load(), "google_email": calendar_api.service_email(),
             "webhook_url": f"{settings.get('PUBLIC_BASE_URL')}/webhook"}
 
 

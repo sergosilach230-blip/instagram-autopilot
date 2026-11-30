@@ -1,8 +1,22 @@
 """Страницы Instagram (их может быть несколько)"""
+import re
 from . import content, db, settings
 
 FIELDS = ["name", "ig_user_id", "token", "topic", "keywords", "hashtags", "caption_style",
-          "window_start", "window_end", "interval_min", "enabled"]
+          "window_start", "window_end", "interval_min", "enabled",
+          "booking_enabled", "calendar_id", "services", "work_start", "work_end", "work_days", "address", "manager_tg"]
+
+
+def services(a: dict) -> list[dict]:
+    """Строки вида «Химия — 120 — 1 500 000 сум» → [{name, minutes, price}]"""
+    out = []
+    for line in (a.get("services") or "").splitlines():
+        parts = [p.strip() for p in re.split(r"\s+[—–-]\s+", line) if p.strip()]
+        if not parts:
+            continue
+        minutes = next((int(re.sub(r"\D", "", p)) for p in parts[1:2] if re.sub(r"\D", "", p)), 60)
+        out.append({"name": parts[0], "minutes": minutes, "price": parts[2] if len(parts) > 2 else ""})
+    return out or [{"name": "Услуга", "minutes": 60, "price": ""}]
 
 
 def migrate_from_settings() -> None:

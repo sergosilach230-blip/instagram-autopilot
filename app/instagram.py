@@ -69,6 +69,13 @@ def send_message(acc: dict, recipient_id: str, text: str) -> None:
     _send(acc, recipient_id, {"text": text})
 
 
+def private_reply(acc: dict, comment_id: str, text: str) -> None:
+    """Личное сообщение автору комментария"""
+    r = httpx.post(f"{_base()}/{acc['ig_user_id']}/messages", params={"access_token": acc["token"]},
+                   json={"recipient": {"comment_id": comment_id}, "message": {"text": text}}, timeout=30)
+    _check(r)
+
+
 def send_audio(acc: dict, recipient_id: str, audio_url: str) -> None:
     _send(acc, recipient_id, {"attachment": {"type": "audio", "payload": {"url": audio_url}}})
 
