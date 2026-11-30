@@ -101,9 +101,23 @@ def _scope(u: dict, account_id: int):
     return ids  # None = все
 
 
+VERSION = str(int(max(f.stat().st_mtime for f in STATIC.iterdir())))
+
+
+@app.middleware("http")
+async def no_stale_cache(request: Request, call_next):
+    resp = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"  # после обновления браузер всегда берёт свежие файлы
+    return resp
+
+
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html")
+    from fastapi.responses import HTMLResponse
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = html.replace("/static/app.js", f"/static/app.js?v={VERSION}").replace("/static/style.css", f"/static/style.css?v={VERSION}")
+    return HTMLResponse(html)
 
 
 @app.get("/api/status")

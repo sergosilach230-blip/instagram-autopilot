@@ -327,6 +327,7 @@ async function loadViewers() {
     accs.map((a) => `<label class="row"><input type="checkbox" data-vp="${a.id}"> ${esc(a.name)}</label>`).join("");
 }
 async function addViewer() {
+  if (!$("v-name").value.trim()) { toast("Впишите имя наблюдателя"); $("v-name").focus(); return; }
   const pages = [...document.querySelectorAll("[data-vp]:checked")].map((el) => +el.dataset.vp);
   await api("/api/viewers", json("POST", { name: $("v-name").value, pages }));
   $("v-name").value = ""; toast("Наблюдатель добавлен"); loadViewers();
