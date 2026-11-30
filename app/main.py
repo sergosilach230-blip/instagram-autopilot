@@ -112,6 +112,49 @@ async def no_stale_cache(request: Request, call_next):
     return resp
 
 
+_LEGAL = """<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title><style>body{{font-family:system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 16px;line-height:1.6;color:#222}}</style></head>
+<body>{body}</body></html>"""
+
+PRIVACY = """<h1>Политика конфиденциальности / Privacy Policy</h1>
+<p>Сервис «Autopilot Salons» помогает салонам красоты Hair Couture, PERM MEN, Ksenia Hair Expert и Pumping.uz
+отвечать клиентам в Instagram Direct, записывать их на услуги и публиковать контент.</p>
+<h2>Какие данные мы получаем</h2>
+<p>Через официальный API Meta мы получаем сообщения, которые вы отправляете нашим страницам в Instagram
+(текст и голосовые), ваш идентификатор и имя пользователя Instagram, а также сведения о рекламе или публикации,
+с которой вы нам написали. Если вы записываетесь, мы сохраняем указанные вами имя, телефон, услугу и время.</p>
+<h2>Зачем</h2>
+<p>Только чтобы ответить вам, записать на услугу, напомнить о записи и понять, какая публикация или реклама
+помогла вам нас найти. Мы не продаём и не передаём ваши данные третьим лицам, кроме сервисов, которые нужны для работы
+(Meta, Google Календарь, Anthropic для анализа без передачи ваших контактов).</p>
+<h2>Хранение и удаление</h2>
+<p>Данные хранятся на нашем сервере не дольше 2 лет. Чтобы удалить свои данные, напишите «удалите мои данные»
+в Direct любой из наших страниц или следуйте инструкции на странице <a href="/data-deletion">удаления данных</a>.</p>
+<hr><p lang="en">We receive the messages you send to our Instagram pages via the official Meta API, your Instagram ID and
+username, and the ad or post you came from. If you book, we store the name, phone, service and time you provide.
+We use this only to reply, book and remind you, and to measure which posts and ads work. We do not sell your data.
+To delete your data, message "delete my data" to any of our pages or see <a href="/data-deletion">data deletion</a>.</p>"""
+
+DELETION = """<h1>Удаление данных / Data deletion</h1>
+<p>Чтобы удалить все ваши данные (переписку, запись, контакты), напишите «удалите мои данные» в Direct любой из наших
+страниц в Instagram: @hair.couture.salon, @perm.men, @ksenia_hair_expert_, @pumping.uz. Мы удалим их в течение 7 дней
+и подтвердим в ответном сообщении.</p>
+<p lang="en">To delete all your data, send "delete my data" in Instagram Direct to any of our pages. We will delete it
+within 7 days and confirm by message.</p>"""
+
+
+@app.get("/privacy")
+def privacy_page():
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(_LEGAL.format(title="Политика конфиденциальности", body=PRIVACY))
+
+
+@app.get("/data-deletion")
+def deletion_page():
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(_LEGAL.format(title="Удаление данных", body=DELETION))
+
+
 @app.get("/")
 def index():
     from fastapi.responses import HTMLResponse
