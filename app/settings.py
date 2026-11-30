@@ -19,8 +19,11 @@ for d in (MEDIA_DIR, DATA_DIR, MEDIA_DIR / "voice"):
 
 # Название, подсказка, секретное ли (секретные не показываем целиком)
 FIELDS = {
-    "INSTAGRAM_APP_ID": ("Meta: Instagram app ID", False),
-    "APP_SECRET": ("Meta: Instagram app secret", True),
+    "META_APP_ID": ("Meta: ID приложения (App ID)", False),
+    "META_CONFIG_ID": ("Meta: ID конфигурации входа (Configuration ID)", False),
+    "APP_SECRET": ("Meta: секрет приложения (App Secret)", True),
+    "META_LOGIN_MODE": ("Режим входа Meta: unified (новые приложения) или instagram", False),
+    "INSTAGRAM_APP_ID": ("Meta: Instagram app ID (только для режима instagram)", False),
     "WEBHOOK_VERIFY_TOKEN": ("Meta: Verify token для вебхука", False),
     "GRAPH_VERSION": ("Версия API Instagram", False),
     "PUBLIC_BASE_URL": ("Адрес сервера (https)", False),
@@ -40,7 +43,8 @@ FIELDS = {
 }
 
 DEFAULTS = {
-    "GRAPH_VERSION": "v23.0",
+    "GRAPH_VERSION": "v25.0",
+    "META_LOGIN_MODE": "unified",
     "PUBLIC_BASE_URL": "http://localhost:8000",
     "DASHBOARD_PASSWORD": "admin",
     "WEBHOOK_VERIFY_TOKEN": "change-me",
@@ -59,6 +63,12 @@ def _overrides() -> dict:
 
 def get(key: str) -> str:
     val = _overrides().get(key) or os.getenv(key) or DEFAULTS.get(key, "")
+    if key == "GRAPH_VERSION":  # старые версии API Meta постепенно отключает
+        try:
+            if float(val.lstrip("v")) < 24:
+                val = DEFAULTS["GRAPH_VERSION"]
+        except ValueError:
+            val = DEFAULTS["GRAPH_VERSION"]
     return val.rstrip("/") if key == "PUBLIC_BASE_URL" else val
 
 

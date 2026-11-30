@@ -369,7 +369,7 @@ loadTheme();
 start();
 (() => {
   const q = new URLSearchParams(location.search);
-  if (q.get("connected")) toast(`✅ Instagram @${q.get("connected")} подключён`);
+  if (q.get("connected")) toast(`✅ Подключено: ${q.get("connected")}`);
   if (q.get("connect_error")) toast(`⚠️ ${q.get("connect_error")}`);
   if (q.toString()) history.replaceState(null, "", "/");
 })();

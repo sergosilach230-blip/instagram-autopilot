@@ -6,7 +6,8 @@ from . import db, settings
 
 
 def _base() -> str:
-    return f"https://graph.instagram.com/{settings.get('GRAPH_VERSION')}"
+    host = "graph.facebook.com" if (settings.get("META_LOGIN_MODE") or "unified") == "unified" else "graph.instagram.com"
+    return f"https://{host}/{settings.get('GRAPH_VERSION')}"
 
 
 def connected(acc: dict | None) -> bool:
@@ -114,7 +115,9 @@ def media_insights(acc: dict, media_id: str, product_type: str) -> dict:
 
 
 def refresh_tokens() -> None:
-    """Долгие токены живут 60 дней — продлеваем у всех страниц"""
+    """Токены «входа через Instagram» живут 60 дней — продлеваем. Токены единого входа бессрочные."""
+    if (settings.get("META_LOGIN_MODE") or "unified") == "unified":
+        return
     for acc in db.rows("SELECT * FROM accounts WHERE token != ''"):
         try:
             r = httpx.get("https://graph.instagram.com/refresh_access_token",

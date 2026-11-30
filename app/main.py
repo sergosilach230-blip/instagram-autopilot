@@ -163,9 +163,7 @@ async def save_account(request: Request):
 @app.post("/api/accounts/{acc_id}/connect", dependencies=[Depends(auth)])
 def connect_account(acc_id: int):
     if not oauth.ready():
-        raise HTTPException(400, "Сначала впишите Instagram app ID и app secret в ⚙︎")
-    if not accounts.get(acc_id):
-        raise HTTPException(404, "Сначала сохраните страницу")
+        raise HTTPException(400, "Сначала впишите в ⚙︎ ID приложения, ID конфигурации и секрет приложения Meta")
     return {"url": oauth.start_url(acc_id)}
 
 
@@ -176,8 +174,8 @@ def oauth_callback(code: str = "", state: str = "", error_description: str = "")
     if not code:
         return RedirectResponse(f"/?connect_error={quote(error_description or 'Отменено')}")
     try:
-        info = oauth.finish(code, state)
-        return RedirectResponse(f"/?connected={quote(info['username'])}")
+        names = oauth.finish(code, state)
+        return RedirectResponse(f"/?connected={quote(', '.join('@' + n for n in names if n))}")
     except Exception as e:
         return RedirectResponse(f"/?connect_error={quote(str(e)[:200])}")
 
