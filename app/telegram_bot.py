@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import httpx
-from . import (accounts, ai, analytics, attribution, booking, content, story_maker, db, media_tools, publisher, references, settings, voice)
+from . import (accounts, ads_report, ai, analytics, attribution, booking, content, story_maker, db, media_tools, publisher, references, settings, voice)
 
 log = logging.getLogger("telegram")
 MAX_BOT_FILE = 20 * 1024 * 1024  # Telegram отдаёт ботам файлы до 20 МБ
@@ -35,8 +35,8 @@ HELP = """👋 Я автопилот Instagram.
 • «окно для perm.men с 9 до 22 каждый час» — постоянное расписание
 • «не выкладывай»
 
-Команды: /bookings /pages /plan /queue /groups /report /week /ideas
-📅 Спросите: «сколько записей с hair couture» — покажу, с каких публикаций пришли клиенты.
+Команды: /ads /bookings /pages /plan /queue /groups /report /week /ideas
+📣 «какая реклама привела клиентов» или /ads — объявления, клиенты и кто записался.\n📅 Спросите: «сколько записей с hair couture» — покажу, с каких публикаций пришли клиенты.
 🎤 Ваш голос в директе: запишите мне голосовое (например, про цены) — я спрошу, на какой вопрос им отвечать. Бесплатно.
 ✂️ Сторис из исходников: пришлите видео с подписью «сторис», или ответьте «нарежь сторис» на видео, или «сделай сторис из всех видео». Можно сделать отдельный чат «📦 Исходники».
 
@@ -66,6 +66,23 @@ def send(chat_id: int, text: str, buttons: list | None = None, reply_to: int | N
     except Exception as e:
         log.error("Не отправил в Telegram: %s", e)
         return None
+
+
+def send_long(chat_id: int, text: str, buttons: list | None = None) -> None:
+    """Длинный текст — несколькими сообщениями по 4000 знаков (по строкам)"""
+    part = ""
+    for line in text.split("\n"):
+        if len(part) + len(line) + 1 > 3900:
+            send(chat_id, part)
+            part = ""
+        part += line + "\n"
+    send(chat_id, part, buttons)
+
+
+def ads_menu(chat_id: int) -> None:
+    pages = ads_report.get()["pages"]
+    send(chat_id, ads_report.summary_text(),
+         [[{"text": f"📣 {p}", "callback_data": f"ads:{i}"}] for i, p in enumerate(pages)] or None)
 
 
 def send_video(chat_id: int, path: Path, caption: str = "", buttons: list | None = None) -> int | None:
@@ -488,6 +505,11 @@ def handle_callback(cb: dict) -> None:
         _api("answerCallbackQuery", json={"callback_query_id": cb["id"]})
     except Exception:
         pass
+    if data.startswith("ads:"):
+        pages = ads_report.get()["pages"]
+        i = int(data[4:]) if data[4:].isdigit() else -1
+        send_long(chat_id, ads_report.page_text(pages[i]) if 0 <= i < len(pages) else "Страница не найдена")
+        return
     if data.startswith("vclip:"):
         src = PENDING_CLIP.pop(cb["from"]["id"], None)
         if not src:
@@ -538,6 +560,8 @@ def handle_command(chat_id: int, text: str) -> None:
     cmd = text.split()[0].split("@")[0].lower()
     if cmd in ("/start", "/help"):
         send(chat_id, HELP)
+    elif cmd in ("/ads", "/реклама"):
+        ads_menu(chat_id)
     elif cmd == "/bookings":
         send(chat_id, booking.report_text())
     elif cmd == "/groups":
@@ -719,6 +743,13 @@ def answer_question(chat_id: int, text: str) -> None:
         handle_command(chat_id, "/plan")
     elif re.search(r"страниц|аккаунт|профил", t):
         handle_command(chat_id, "/pages")
+    elif re.search(r"реклам|объявлен|таргет", t):
+        page = next((p for p in ads_report.get()["pages"]
+                     if p.lower().split(".")[0].split("_")[0] in t.replace(" ", "")), None)
+        if page:
+            send_long(chat_id, ads_report.page_text(page))
+        else:
+            ads_menu(chat_id)
     elif re.search(r"запис|клиент", t):
         acc = next((a for a in accounts.all_() if a["name"].lower().split(".")[0] in t.replace(" ", "")
                     or a["name"].lower().replace(".", " ") in t or a["name"].lower() in t), None)

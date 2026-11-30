@@ -321,6 +321,23 @@ def get_analytics(days: int = 30, account_id: int = 0, u: dict = Depends(who)):
     return analytics.summary(days, _scope(u, account_id))
 
 
+@app.put("/api/ads/report", dependencies=[Depends(auth)])
+async def ads_report_put(request: Request):
+    from . import ads_report
+    return ads_report.save(await request.json())
+
+
+@app.get("/api/ads/report")
+def ads_report_get(u: dict = Depends(who)):
+    from . import ads_report
+    data = ads_report.get()
+    ids = _ids(u)
+    if ids is not None:
+        names = {a["name"] for a in accounts.all_() if a["id"] in ids}
+        data = {k: ([r for r in v if (r.get("page") if isinstance(r, dict) else r) in names]) for k, v in data.items()}
+    return data
+
+
 @app.post("/api/dm/learn", dependencies=[Depends(auth)])
 def dm_learn_start():
     from . import dm_learn
