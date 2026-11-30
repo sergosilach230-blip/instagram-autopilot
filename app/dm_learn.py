@@ -89,7 +89,7 @@ def collect(max_convs: int = 60, max_audio: int = 80) -> dict:
                               "audio": audio_file, "time": m.get("created_time", "")})
             if any(x["who"] == "we" for x in lines) and any(x["who"] == "client" for x in lines):
                 dialogs.append(lines)
-        result[acc["name"]] = {"dialogs": dialogs}
+        result[acc["name"]] = {"dialogs": dialogs, "fetched": len(convs)}
     RAW_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     return result
 
@@ -191,6 +191,10 @@ def run() -> None:
         errors = {p: d["error"] for p, d in raw.items() if "error" in d}
         n = sum(len(d.get("dialogs", [])) for d in raw.values())
         STATUS["step"] = f"ИИ изучает {n} переписок"
+        if not n:
+            info = "; ".join(f"@{p}: {d.get('error') or f"скачано {d.get('fetched', 0)}, с вашими ответами {len(d.get('dialogs', []))}"}"
+                             for p, d in raw.items())
+            raise RuntimeError("Не нашёл переписок, где отвечали вы. " + info)
         res = analyze(raw)
         out = apply(res)
         out.update(dialogs=n, errors=errors,
