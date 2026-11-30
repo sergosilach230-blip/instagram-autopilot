@@ -5,11 +5,17 @@ from . import accounts, db, instagram, settings
 
 log = logging.getLogger("publisher")
 on_result = None  # сюда Telegram-бот подставляет функцию уведомления
+on_manual = None  # сторис со ссылкой: бот присылает видео и ссылку человеку
 
 
 def publish_post(post: dict) -> None:
     db.execute("UPDATE posts SET status='publishing', error='' WHERE id=?", (post["id"],))
     acc = accounts.get(post.get("account_id")) or accounts.default()
+    if post["media_type"] == "STORY_LINK":  # стикер-ссылку Instagram ставить через API не даёт — выкладывает человек
+        if on_manual:
+            on_manual(post, acc)
+        db.execute("UPDATE posts SET status='published', ig_media_id='manual' WHERE id=?", (post["id"],))
+        return
     try:
         if not instagram.connected(acc):
             raise RuntimeError("Страница не подключена: добавьте ID и токен в настройках")

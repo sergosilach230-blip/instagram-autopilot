@@ -52,11 +52,11 @@ def next_free_slot(acc: dict | None = None, media_type: str = "REELS", start: st
     start = start or acc.get("window_start") or "09:00"
     end = end or acc.get("window_end") or "22:00"
     step = step_min or acc.get("interval_min") or 60
-    story = media_type == "STORIES"
+    story = media_type.startswith("STOR")
     taken = {datetime.fromisoformat(p["publish_at"]).astimezone(tz).replace(second=0, microsecond=0)
              for p in db.rows("SELECT publish_at, media_type FROM posts WHERE status IN ('scheduled','publishing') "
                               "AND IFNULL(account_id, 0)=? AND id != ?", (acc.get("id") or 0, exclude_post or -1))
-             if (p["media_type"] == "STORIES") == story}  # сторис и лента не мешают друг другу
+             if p["media_type"].startswith("STOR") == story}  # сторис и лента не мешают друг другу
     first_day = day or now.date()
     for d in range(0, 60):
         date = first_day + timedelta(days=d)

@@ -6,7 +6,7 @@ let RULES = null;
 
 const COLOR_NAMES = { bg: "Фон", card: "Карточки", text: "Текст", muted: "Подписи", accent: "Акцент", danger: "Удаление" };
 const STATUS_RU = { pending: "⏳ Ждёт одобрения", scheduled: "Запланирован", publishing: "Публикуется…", published: "Опубликован", error: "Ошибка" };
-const TYPE_RU = { IMAGE: "Фото", REELS: "Reels", STORIES: "Сторис" };
+const TYPE_RU = { IMAGE: "Фото", REELS: "Reels", STORIES: "Сторис", STORY_LINK: "Сторис со ссылкой (вручную)" };
 
 function toast(text) {
   $("toast").textContent = text;

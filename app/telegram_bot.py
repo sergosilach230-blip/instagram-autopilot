@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import httpx
-from . import (accounts, ai, analytics, attribution, booking, content, db, media_tools, publisher, references, settings, voice)
+from . import (accounts, ai, analytics, attribution, booking, content, story_maker, db, media_tools, publisher, references, settings, voice)
 
 log = logging.getLogger("telegram")
 MAX_BOT_FILE = 20 * 1024 * 1024  # Telegram отдаёт ботам файлы до 20 МБ
@@ -35,6 +35,7 @@ HELP = """👋 Я автопилот Instagram.
 
 Команды: /bookings /pages /plan /queue /groups /report /week /ideas
 📅 Спросите: «сколько записей с hair couture» — покажу, с каких публикаций пришли клиенты.
+✂️ Сторис из исходников: пришлите видео с подписью «сторис», или ответьте «нарежь сторис» на видео, или «сделай сторис из всех видео». Можно сделать отдельный чат «📦 Исходники».
 
 📤 Старые видео из группы (до моего подключения) Telegram мне не показывает — перешлите их мне в личку.
 
@@ -62,6 +63,18 @@ def send(chat_id: int, text: str, buttons: list | None = None, reply_to: int | N
     except Exception as e:
         log.error("Не отправил в Telegram: %s", e)
         return None
+
+
+def send_video(chat_id: int, path: Path, caption: str = "", buttons: list | None = None) -> int | None:
+    data = {"chat_id": str(chat_id), "caption": caption[:1000], "supports_streaming": "true"}
+    if buttons:
+        data["reply_markup"] = json.dumps({"inline_keyboard": buttons}, ensure_ascii=False)
+    try:
+        with open(path, "rb") as fh:
+            return (_api("sendVideo", data=data, files={"video": (path.name, fh, "video/mp4")}) or {}).get("message_id")
+    except Exception as e:
+        log.error("Не отправил видео: %s", e)
+        return send(chat_id, caption, buttons)
 
 
 def edit_buttons(chat_id: int, message_id: int, buttons: list) -> None:
@@ -125,7 +138,7 @@ def chats_text() -> str:
     if not data:
         return ("Я пока не подключён ни к одной группе. Добавьте меня в группу — я спрошу, "
                 "это «Готовые видео» или «Референсы».")
-    names = {"videos": "🎬 Готовые видео", "refs": "🔎 Референсы"}
+    names = {"videos": "🎬 Готовые видео", "refs": "🔎 Референсы", "sources": "📦 Исходники для сторис"}
     return "👥 Мои группы:\n" + "\n".join(f"• {v['title'] or k} — {names.get(v['role'], v['role'])}"
                                          for k, v in data.items())
 
@@ -142,7 +155,8 @@ def queue_text() -> str:
 
 def ask_chat_role(chat_id: int) -> None:
     send(chat_id, "👋 Что это за чат?", [[{"text": "🎬 Готовые видео", "callback_data": "role:videos"},
-                                         {"text": "🔎 Референсы", "callback_data": "role:refs"}]])
+                                         {"text": "🔎 Референсы", "callback_data": "role:refs"}],
+                                        [{"text": "📦 Исходники для сторис", "callback_data": "role:sources"}]])
 
 
 # ---------- Черновики (видео на одобрении) ----------
@@ -174,6 +188,15 @@ def _caption_for(d: dict, acc: dict) -> str:
 
 
 def _buttons(d: dict) -> list:
+    if d["review"].get("story"):
+        rows = []
+        for a in accounts.all_(True):
+            mark = "☑️" if a["id"] in d["sel"] else "⬜️"
+            rows.append([{"text": f"{mark} {a['name']}", "callback_data": f"tg:{d['id']}:{a['id']}"}])
+        rows.append([{"text": "📱 Выложить сторис", "callback_data": f"story:{d['id']}"}])
+        rows.append([{"text": "🔗 Со ссылкой (выложу сам)", "callback_data": f"slink:{d['id']}"}])
+        rows.append([{"text": "❌ Не нужно", "callback_data": f"rej:{d['id']}"}])
+        return rows
     rows = []
     for a in accounts.all_(True):
         f = _fit(d, a["id"]).get("fit")
@@ -217,6 +240,13 @@ def _approval_text(d: dict, extra: str = "") -> str:
 
 def ask_approval(did: int, extra: str = "") -> None:
     d = _draft(did)
+    if d["review"].get("story"):
+        cap = (f"📱 Сторис #{d['id']}" + (f" ({extra})" if extra else "") +
+               f"\nТекст: {d['review'].get('story_text') or '—'}\nВыбрать страницы и время — кнопками "
+               "или ответом: «на perm.men с 18 до 20».")
+        for cid in settings.admin_ids():
+            _remember_msg(cid, send_video(cid, settings.MEDIA_DIR / d["media_file"], cap, _buttons(d)), did)
+        return
     for cid in settings.admin_ids():
         _remember_msg(cid, send(cid, _approval_text(d, extra), _buttons(d)), did)
 
@@ -263,13 +293,48 @@ def new_draft(chat_id: int, msg_id: int, f: dict, kind: str, note: str, author: 
         send(chat_id, f"⚠️ {e}", reply_to=msg_id)
 
 
+def make_stories(chat_id: int, src: Path, note: str = "", msg_id: int | None = None, count: int = 3) -> None:
+    send(chat_id, f"✂️ Нарезаю сторис из исходника (до {count} шт.)…", reply_to=msg_id)
+    try:
+        stories = story_maker.make(src, note, count)
+    except Exception as e:
+        send(chat_id, f"⚠️ Не получилось нарезать: {e}", reply_to=msg_id)
+        return
+    if not stories:
+        send(chat_id, "⚠️ Не нашёл подходящих моментов для сторис.", reply_to=msg_id)
+        return
+    for st in stories:
+        review = {"story": True, "story_text": st["text"], "pages": [{"id": i, "fit": 8} for i in st["page_ids"]]}
+        did = db.execute("INSERT INTO drafts(media_file, kind, note, review, selected) VALUES(?,?,?,?,?)",
+                         (st["file"], "video", st["text"] or note, json.dumps(review, ensure_ascii=False),
+                          ",".join(map(str, st["page_ids"]))))
+        ask_approval(did)
+    if chat_id not in settings.admin_ids():
+        send(chat_id, f"✅ Нарезал {len(stories)} сторис, отправил хозяину.", reply_to=msg_id)
+
+
+def stories_from_drafts(chat_id: int, ids: list[int]) -> None:
+    for did in ids:
+        d = _draft(did)
+        if d and d["kind"] == "video" and not d["review"].get("story"):
+            make_stories(chat_id, settings.MEDIA_DIR / d["media_file"], d["note"])
+
+
+def stories_from_file(chat_id: int, msg_id: int, f: dict, note: str) -> None:
+    try:
+        path = _download(f["file_id"], f.get("file_size", 0), ".mp4")
+        make_stories(chat_id, path, note, msg_id)
+    except Exception as e:
+        send(chat_id, f"⚠️ {e}", reply_to=msg_id)
+
+
 def schedule_draft(d: dict, media_type: str, page_ids: list[int] | None = None, start=None, end=None,
                    step=None, day=None, now: bool = False) -> str:
     """Создаёт посты для выбранных страниц. Возвращает текст-отчёт."""
     ids = page_ids or d["sel"]
     if not ids:
         return "Не выбрана ни одна страница — отметьте галочками."
-    if media_type != "STORIES" and d["kind"] != "video":
+    if not media_type.startswith("STOR") and d["kind"] != "video":
         media_type = "IMAGE"
     lines = []
     for acc_id in ids:
@@ -277,7 +342,7 @@ def schedule_draft(d: dict, media_type: str, page_ids: list[int] | None = None, 
         if not acc:
             continue
         when = datetime.now(timezone.utc) if now else content.next_free_slot(acc, media_type, start, end, step, day)
-        caption = "" if media_type == "STORIES" else _caption_for(d, acc)
+        caption = "" if media_type.startswith("STOR") else _caption_for(d, acc)
         pid = db.execute("INSERT INTO posts(account_id, draft_id, media_file, media_type, caption, publish_at, "
                          "status, source) VALUES(?,?,?,?,?,?, 'scheduled', 'telegram')",
                          (acc["id"], d["id"], d["media_file"], media_type, caption, when.isoformat()))
@@ -286,7 +351,7 @@ def schedule_draft(d: dict, media_type: str, page_ids: list[int] | None = None, 
             threading.Thread(target=publisher.publish_post, args=[post]).start()
         lines.append(f"• {acc['name']} — {'сейчас' if now else _fmt(when)}")
     db.execute("UPDATE drafts SET status='approved' WHERE id=?", (d["id"],))
-    kind = "📱 Сторис" if media_type == "STORIES" else "✅ Лента"
+    kind = {"STORIES": "📱 Сторис", "STORY_LINK": "🔗 Сторис со ссылкой"}.get(media_type, "✅ Лента")
     return f"{kind} (#{d['id']}):\n" + "\n".join(lines)
 
 
@@ -357,6 +422,27 @@ def _day(v):
 
 def handle_request(chat_id: int, text: str, did: int | None, msg_id: int | None = None) -> bool:
     """True — если это была просьба и мы её обработали"""
+    t = text.lower()
+    if re.search(r"нарежь|сдела\w*\s+(\d+\s+|несколько\s+)?(стор|истор)|из исходник", t):
+        if re.search(r"из всех|все видео|весь материал|всего материала|всех видео", t):
+            ids = [d["id"] for d in db.rows("SELECT id FROM drafts WHERE status IN ('pending','approved') AND "
+                                            "review NOT LIKE '%\"story\": true%' ORDER BY id DESC LIMIT 20")]
+            if not ids:
+                send(chat_id, "Нет видео, из которых нарезать. Пришлите исходники мне или в чат «📦 Исходники».",
+                     reply_to=msg_id)
+                return True
+            send(chat_id, f"✂️ Беру {len(ids)} видео, нарежу сторис из каждого…", reply_to=msg_id)
+            threading.Thread(target=stories_from_drafts, args=(chat_id, ids)).start()
+            return True
+        if not did:
+            last = db.one("SELECT id FROM drafts WHERE review NOT LIKE '%\"story\": true%' ORDER BY id DESC LIMIT 1")
+            did = last["id"] if last else None
+        if not did:
+            send(chat_id, "Пришлите исходное видео с подписью «сторис» или ответьте «нарежь сторис» на видео.",
+                 reply_to=msg_id)
+            return True
+        threading.Thread(target=stories_from_drafts, args=(chat_id, [did])).start()
+        return True
     req = parse_request(text)
     if req["action"] not in ("story", "feed", "window", "reject"):
         return False
@@ -402,8 +488,9 @@ def handle_callback(cb: dict) -> None:
     if data.startswith("role:"):
         role = data.split(":")[1]
         set_chat_role(chat_id, role, cb["message"]["chat"].get("title", ""))
-        send(chat_id, "✅ Это чат с готовыми видео: каждое видео разберу и отправлю хозяину на одобрение."
-             if role == "videos" else "✅ Это чат референсов: всё, что сюда кидают, разберу и запомню.")
+        send(chat_id, {"videos": "✅ Это чат с готовыми видео: каждое видео разберу и отправлю хозяину на одобрение.",
+                       "refs": "✅ Это чат референсов: всё, что сюда кидают, разберу и запомню.",
+                       "sources": "✅ Это чат исходников: из каждого видео нарежу несколько сторис и пришлю хозяину."}[role])
         return
     parts = data.split(":")
     d = _draft(int(parts[1])) if len(parts) > 1 and parts[1].isdigit() else None
@@ -422,6 +509,9 @@ def handle_callback(cb: dict) -> None:
     elif action in ("feed", "story", "now"):
         mtype = "STORIES" if action == "story" else content.load().get("default_media_type", "REELS")
         send(chat_id, schedule_draft(d, mtype, now=(action == "now")))
+    elif action == "slink":
+        send(chat_id, schedule_draft(d, "STORY_LINK") + "\n\nВ это время пришлю вам видео и ссылку — выложите сторис "
+                      "со стикером «Ссылка» из приложения Instagram.")
     elif action == "edit":
         WAITING_CAPTION[cb["from"]["id"]] = d["id"]
         send(chat_id, "✏️ Пришлите новую подпись одним сообщением.")
@@ -527,6 +617,10 @@ def handle_update(u: dict) -> None:
         if text.startswith("/"):
             handle_command(chat_id, text)
             return
+        if role == "sources":
+            if f and kind == "video":
+                threading.Thread(target=stories_from_file, args=(chat_id, msg_id, f, text)).start()
+            return
         if role == "refs":
             if (f and kind == "video") or URL_RE.search(text):
                 threading.Thread(target=handle_ref,
@@ -559,6 +653,8 @@ def handle_update(u: dict) -> None:
     if f:
         if text.lower().startswith(("реф", "ref")) and kind == "video":
             threading.Thread(target=handle_ref, args=(chat_id, msg_id, f, text)).start()
+        elif kind == "video" and re.search(r"сторис|исходник|нарежь", text.lower()):
+            threading.Thread(target=stories_from_file, args=(chat_id, msg_id, f, text)).start()
         else:
             threading.Thread(target=new_draft, args=(chat_id, msg_id, f, kind, text, "")).start()
     elif text.startswith("/"):
@@ -606,8 +702,18 @@ def _on_booked(acc: dict, b: dict) -> None:
                   f"📍 Откуда: {attribution.label(b)} ({how})" + (f"\n{b['source_url']}" if b["source_url"] else ""))
 
 
+def _on_manual(post: dict, acc: dict | None) -> None:
+    manager = (acc or {}).get("manager_tg", "").lstrip("@")
+    link = f"https://t.me/{manager}" if manager else "(впишите @менеджера в настройках страницы)"
+    for cid in settings.admin_ids():
+        send_video(cid, settings.MEDIA_DIR / post["media_file"],
+                   f"🔗 Пора выложить сторис на {(acc or {}).get('name', '')}!\n1) Сохраните видео\n"
+                   f"2) Instagram → Сторис → стикер «Ссылка»\n3) Вставьте: {link}")
+
+
 def run_forever() -> None:
     publisher.on_result = _on_publish
+    publisher.on_manual = _on_manual
     booking.on_booked = _on_booked
     offset = 0
     while True:
