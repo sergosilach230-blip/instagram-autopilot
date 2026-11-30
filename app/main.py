@@ -11,7 +11,7 @@ from fastapi import (BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTP
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import accounts, ai, analytics, booking, calendar_api, content, db, dm, instagram, publisher, settings, telegram_bot, voice
+from . import oauth, accounts, ai, analytics, booking, calendar_api, content, db, dm, instagram, publisher, settings, telegram_bot, voice
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
 THEME_FILE = settings.CONFIG_DIR / "theme.json"
@@ -117,6 +117,28 @@ async def save_account(request: Request):
     if not (data.get("name") or "").strip():
         raise HTTPException(400, "Нужно название страницы")
     return {"id": accounts.save(data)}
+
+
+@app.post("/api/accounts/{acc_id}/connect", dependencies=[Depends(auth)])
+def connect_account(acc_id: int):
+    if not oauth.ready():
+        raise HTTPException(400, "Сначала впишите Instagram app ID и app secret в ⚙︎")
+    if not accounts.get(acc_id):
+        raise HTTPException(404, "Сначала сохраните страницу")
+    return {"url": oauth.start_url(acc_id)}
+
+
+@app.get("/oauth/instagram/callback")
+def oauth_callback(code: str = "", state: str = "", error_description: str = ""):
+    from fastapi.responses import RedirectResponse
+    from urllib.parse import quote
+    if not code:
+        return RedirectResponse(f"/?connect_error={quote(error_description or 'Отменено')}")
+    try:
+        info = oauth.finish(code, state)
+        return RedirectResponse(f"/?connected={quote(info['username'])}")
+    except Exception as e:
+        return RedirectResponse(f"/?connect_error={quote(str(e)[:200])}")
 
 
 @app.delete("/api/accounts/{acc_id}", dependencies=[Depends(auth)])
@@ -292,7 +314,7 @@ def bookings_csv(account_id: int = 0):
 @app.get("/api/settings", dependencies=[Depends(auth)])
 def get_settings():
     return {"fields": settings.masked(), "content": content.load(), "google_email": calendar_api.service_email(),
-            "webhook_url": f"{settings.get('PUBLIC_BASE_URL')}/webhook"}
+            "webhook_url": f"{settings.get('PUBLIC_BASE_URL')}/webhook", "oauth_redirect": oauth.redirect_uri()}
 
 
 @app.put("/api/settings", dependencies=[Depends(auth)])

@@ -204,7 +204,7 @@ async function loadSettings() {
     .map(([ok, n]) => `<div>${ok ? "✅" : "⚪️"} ${n}</div>`).join("");
   $("fields").innerHTML = SETTINGS.fields.map((f) => `<label class="muted">${esc(f.label)}</label>
     <input data-field="${f.key}" ${f.secret ? 'type="text" autocomplete="off"' : ""} placeholder="${f.is_set ? "" : "не задано"}" value="${esc(f.value)}">`).join("");
-  $("webhook-url").textContent = SETTINGS.webhook_url;
+  $("webhook-url").textContent = SETTINGS.webhook_url + "  ·  Redirect URL: " + SETTINGS.oauth_redirect;
   $("google-email").innerHTML = SETTINGS.google_email ? `Откройте доступ к Google Календарю и Таблице для: <b>${esc(SETTINGS.google_email)}</b> (права «Вносить изменения»)` : "";
   const c = SETTINGS.content;
   $("c-keywords").value = (c.keywords || []).join(", ");
@@ -293,6 +293,7 @@ function renderPages() {
     <textarea rows="3" data-p="${i}" data-k="services" placeholder="Химия — 120 — 1 500 000 сум">${esc(a.services || "")}</textarea>
     ${BOOK_FIELDS.map(([k, l, t]) => `<label class="muted">${l}</label><input ${t ? `type="${t}"` : ""} data-p="${i}" data-k="${k}" value="${esc(a[k] ?? "")}">`).join("")}
     <button class="small" onclick="savePage(${i})">Сохранить</button>
+    ${a.id ? `<button class="small ghost" onclick="connectPage(${a.id})">🔗 ${a.token ? "Переподключить" : "Подключить"} Instagram</button>` : ""}
     ${a.id ? `<button class="small danger" onclick="delPage(${a.id})">Удалить</button>` : ""}
   </details>`).join("") || `<p class="muted">Страниц пока нет.</p>`;
 }
@@ -304,6 +305,10 @@ async function savePage(i) {
   await api("/api/accounts", json("PUT", a));
   toast("Страница сохранена");
   await loadAccounts(); renderPages(); start();
+}
+async function connectPage(id) {
+  const r = await api(`/api/accounts/${id}/connect`, { method: "POST" });
+  location.href = r.url;
 }
 async function delPage(id) { if (confirm("Удалить страницу?")) { await api(`/api/accounts/${id}`, { method: "DELETE" }); await loadAccounts(); renderPages(); } }
 
@@ -336,4 +341,10 @@ const d = new Date(Date.now() + 3600e3);
 $("when").value = new Date(d - d.getTimezoneOffset() * 60e3).toISOString().slice(0, 16);
 loadTheme();
 start();
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("connected")) toast(`✅ Instagram @${q.get("connected")} подключён`);
+  if (q.get("connect_error")) toast(`⚠️ ${q.get("connect_error")}`);
+  if (q.toString()) history.replaceState(null, "", "/");
+})();
 setInterval(() => { if (!$("app").classList.contains("hidden")) loadPosts(); }, 30000);
