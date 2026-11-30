@@ -33,7 +33,9 @@ HELP = """👋 Я автопилот Instagram.
 • «окно для perm.men с 9 до 22 каждый час» — постоянное расписание
 • «не выкладывай»
 
-Команды: /pages /plan /report /week /ideas
+Команды: /pages /plan /queue /groups /report /week /ideas
+
+📤 Старые видео из группы (до моего подключения) Telegram мне не показывает — перешлите их мне в личку.
 
 Чтобы я видел видео в группе: @BotFather → /setprivacy → выбрать меня → Disable."""
 
@@ -96,20 +98,45 @@ def _fmt(iso_or_dt) -> str:
 
 
 # ---------- Роли чатов ----------
-def chats() -> dict:
+def _chats_raw() -> dict:
     try:
         data = json.loads(CHATS_FILE.read_text())
     except Exception:
         data = {}
     for cid in settings.chat_ids():  # старая настройка — считаем чатами с видео
         data.setdefault(str(cid), "videos")
-    return data
+    # формат: {chat_id: {"role": ..., "title": ...}} (старый — просто строка роли)
+    return {k: (v if isinstance(v, dict) else {"role": v, "title": ""}) for k, v in data.items()}
 
 
-def set_chat_role(chat_id: int, role: str) -> None:
-    data = chats()
-    data[str(chat_id)] = role
-    CHATS_FILE.write_text(json.dumps(data))
+def chats() -> dict:
+    return {k: v["role"] for k, v in _chats_raw().items()}
+
+
+def set_chat_role(chat_id: int, role: str, title: str = "") -> None:
+    data = _chats_raw()
+    data[str(chat_id)] = {"role": role, "title": title or data.get(str(chat_id), {}).get("title", "")}
+    CHATS_FILE.write_text(json.dumps(data, ensure_ascii=False))
+
+
+def chats_text() -> str:
+    data = _chats_raw()
+    if not data:
+        return ("Я пока не подключён ни к одной группе. Добавьте меня в группу — я спрошу, "
+                "это «Готовые видео» или «Референсы».")
+    names = {"videos": "🎬 Готовые видео", "refs": "🔎 Референсы"}
+    return "👥 Мои группы:\n" + "\n".join(f"• {v['title'] or k} — {names.get(v['role'], v['role'])}"
+                                         for k, v in data.items())
+
+
+def queue_text() -> str:
+    drafts = db.rows("SELECT * FROM drafts WHERE status='pending' ORDER BY id")
+    head = ("⏳ Ждут вашего решения:\n" + "\n".join(
+        f"• #{d['id']} {(d['note'] or 'без подписи')[:40]}" + (f" (от {d['author']})" if d["author"] else "")
+        for d in drafts) + "\n\nНажмите кнопки под нужным видео или ответьте на него текстом.") if drafts \
+        else "⏳ Сейчас нет видео, которые ждут решения."
+    return (head + "\n\nℹ️ Старые видео из группы, которые были там до моего подключения, Telegram мне "
+                   "не показывает. Перешлите их мне сюда (выделите нужные → «Переслать» → я), и я их разберу.")
 
 
 def ask_chat_role(chat_id: int) -> None:
@@ -373,7 +400,7 @@ def handle_callback(cb: dict) -> None:
         pass
     if data.startswith("role:"):
         role = data.split(":")[1]
-        set_chat_role(chat_id, role)
+        set_chat_role(chat_id, role, cb["message"]["chat"].get("title", ""))
         send(chat_id, "✅ Это чат с готовыми видео: каждое видео разберу и отправлю хозяину на одобрение."
              if role == "videos" else "✅ Это чат референсов: всё, что сюда кидают, разберу и запомню.")
         return
@@ -407,6 +434,10 @@ def handle_command(chat_id: int, text: str) -> None:
     cmd = text.split()[0].split("@")[0].lower()
     if cmd in ("/start", "/help"):
         send(chat_id, HELP)
+    elif cmd == "/groups":
+        send(chat_id, chats_text())
+    elif cmd == "/queue":
+        send(chat_id, queue_text())
     elif cmd == "/pages":
         pages = accounts.all_()
         send(chat_id, ("📄 Страницы:\n" + "\n".join(
@@ -532,7 +563,27 @@ def handle_update(u: dict) -> None:
     elif URL_RE.search(text):
         threading.Thread(target=handle_ref, args=(chat_id, msg_id, None, text)).start()
     elif text and not handle_request(chat_id, text, reply_did, msg_id):
-        send(chat_id, "Пришлите видео или просьбу, например «сторис на perm.men с 18 до 20». /help — подсказка.")
+        answer_question(chat_id, text)
+
+
+def answer_question(chat_id: int, text: str) -> None:
+    """Обычные вопросы хозяина: про группы, очередь видео, план и т.п."""
+    t = text.lower()
+    if re.search(r"групп|чат", t):
+        send(chat_id, chats_text())
+    elif re.search(r"видео|выгруз|очеред|ждут|одобр|разбер", t):
+        send(chat_id, queue_text())
+    elif re.search(r"план|расписан|когда выйд", t):
+        handle_command(chat_id, "/plan")
+    elif re.search(r"страниц|аккаунт|профил", t):
+        handle_command(chat_id, "/pages")
+    elif re.search(r"отчёт|отчет|статист|аналитик", t):
+        handle_command(chat_id, "/report")
+    elif re.search(r"иде|что снимать", t):
+        handle_command(chat_id, "/ideas")
+    else:
+        send(chat_id, "Я понимаю: «в каких ты группах», «какие видео ждут», «план», «страницы», «отчёт», "
+                      "«идеи», а также просьбы вроде «сторис на perm.men с 18 до 20». /help — подсказка.")
 
 
 def _on_publish(post: dict, acc: dict | None, ok: bool, err: str) -> None:
