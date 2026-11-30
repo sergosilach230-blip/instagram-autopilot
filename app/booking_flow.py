@@ -118,7 +118,7 @@ def handle(acc: dict, sender: str, text: str, payload: str = "", via_voice: bool
         svc = _parse_service(acc, text, payload) or (items[0]["name"] if len(items) == 1 else None)
         if not svc:
             _save(acc["id"], sender, st)
-            return ("Здравствуйте! На какую услугу вас записать?",
+            return ("С удовольствием! 😊 На какую услугу вас записать?",
                     _qr([(s["name"], f"BF:svc:{i}") for i, s in enumerate(items)]))
         st.update(step="day", service=svc)
         text, payload = (text if _parse_day(text, payload) else ""), payload if payload.startswith("BF:day") else ""
@@ -167,7 +167,7 @@ def handle(acc: dict, sender: str, text: str, payload: str = "", via_voice: bool
             return "Ой, это время только что заняли. Выберите другой день:", _qr(_days(acc))
         _save(acc["id"], sender, {"step": ""})
         addr = f"\nАдрес: {acc['address']}" if acc.get("address") else ""
-        return f"Готово ✅ Записали вас: {st['service']}, {res['start']}.{addr}\nЖдём вас!", []
+        return f"Готово ✅ Записали вас: {st['service']}, {res['start']}.{addr}\nЖдём вас! 🤍", []
 
     _save(acc["id"], sender, {"step": "service"})
     return handle(acc, sender, text, payload, via_voice)

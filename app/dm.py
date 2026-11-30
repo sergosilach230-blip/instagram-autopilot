@@ -4,7 +4,7 @@ import hmac
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from . import accounts, ai, attribution, booking, booking_flow, db, instagram, settings, voice
+from . import accounts, ai, attribution, booking, booking_flow, db, instagram, prices, settings, voice
 
 log = logging.getLogger("dm")
 REPLIES_FILE = settings.CONFIG_DIR / "replies.json"
@@ -113,6 +113,9 @@ def handle_event(event: dict, entry_id: str = "") -> None:
     elif acc.get("booking_enabled", 1) and (booking_flow.active(acc, sender) or booking_flow.wants(text, payload)):
         reply, quick = booking_flow.handle(acc, sender, text, payload, is_voice)  # запись по сценарию (бесплатно)
         source, key = "booking", ("booked" if "Записали вас" in reply else "")
+    elif text and prices.answer(acc, text)[0]:  # цены и услуги из прайса страницы (бесплатно)
+        reply, quick = prices.answer(acc, text)
+        source = "price"
     elif text:
         reply, source, key = choose_reply_key(sender, text, is_voice, acc)
     else:  # голосовое, которое не удалось распознать
