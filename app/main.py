@@ -499,10 +499,27 @@ def verify(mode: str = Query("", alias="hub.mode"), token: str = Query("", alias
     raise HTTPException(403, "Неверный токен")
 
 
+WEBHOOK_LOG: list = []  # последние входящие от Meta — для проверки, доходят ли сообщения
+
+
+@app.get("/api/webhook/log", dependencies=[Depends(auth)])
+def webhook_log():
+    return WEBHOOK_LOG[-30:][::-1]
+
+
 @app.post("/webhook")
 async def webhook(request: Request, background: BackgroundTasks):
     body = await request.body()
-    if not dm.signature_ok(body, request.headers.get("x-hub-signature-256")):
+    ok = dm.signature_ok(body, request.headers.get("x-hub-signature-256"))
+    WEBHOOK_LOG.append({"at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "signature_ok": ok,
+                        "body": body[:600].decode("utf-8", "replace")})
+    del WEBHOOK_LOG[:-50]
+    if not ok:
         raise HTTPException(403, "Неверная подпись")
-    background.add_task(dm.handle_webhook, json.loads(body or b"{}"))  # голосовые обрабатываются долго
+    data = json.loads(body or b"{}")
+    if "sample" in data and "entry" not in data:  # тест из панели Meta
+        smp = data["sample"]
+        data = {"entry": [{"id": "", "changes" if smp.get("field") == "comments" else "messaging":
+                           [smp] if smp.get("field") == "comments" else [smp.get("value", {})]}]}
+    background.add_task(dm.handle_webhook, data)  # голосовые обрабатываются долго
     return {"ok": True}
