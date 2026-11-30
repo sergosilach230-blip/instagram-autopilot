@@ -102,7 +102,7 @@ CREATE TABLE IF NOT EXISTS bookings (          -- записи клиентов
 );
 CREATE TABLE IF NOT EXISTS dm_history (        -- переписка для ИИ-администратора
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    account_id INTEGER, sender_id TEXT, role TEXT, content TEXT,
+    account_id INTEGER, sender_id TEXT, role TEXT, content TEXT, data TEXT DEFAULT '',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS refs (
@@ -124,6 +124,7 @@ MIGRATIONS = [
     "ALTER TABLE messages ADD COLUMN account_id INTEGER",
     "ALTER TABLE media_stats ADD COLUMN account_id INTEGER",
     "ALTER TABLE refs ADD COLUMN pages TEXT DEFAULT ''",
+    "ALTER TABLE dm_history ADD COLUMN data TEXT DEFAULT ''",
     "ALTER TABLE accounts ADD COLUMN booking_enabled INTEGER DEFAULT 1",
     "ALTER TABLE accounts ADD COLUMN calendar_id TEXT DEFAULT ''",
     "ALTER TABLE accounts ADD COLUMN services TEXT DEFAULT ''",

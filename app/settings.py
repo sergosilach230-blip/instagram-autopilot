@@ -28,8 +28,9 @@ FIELDS = {
     "TIMEZONE": ("Часовой пояс", False),
     "ANTHROPIC_API_KEY": ("Claude (ИИ): ключ", True),
     "CLAUDE_MODEL": ("Claude: модель", False),
-    "OPENAI_API_KEY": ("OpenAI: ключ (распознавание голосовых)", True),
-    "ELEVENLABS_API_KEY": ("ElevenLabs: ключ (ответы голосом)", True),
+    "WHISPER_MODEL": ("Распознавание голосовых на сервере: base (быстро) или small (точнее)", False),
+    "OPENAI_API_KEY": ("OpenAI: ключ (не обязательно, платно)", True),
+    "ELEVENLABS_API_KEY": ("ElevenLabs: ключ (не обязательно, платно)", True),
     "ELEVENLABS_VOICE_ID": ("ElevenLabs: ID вашего голоса", False),
     "GOOGLE_SERVICE_ACCOUNT_JSON": ("Google: ключ сервисного аккаунта (JSON целиком)", True),
     "GOOGLE_SHEET_ID": ("Google Таблица для записей: ID (из ссылки)", False),
@@ -45,6 +46,7 @@ DEFAULTS = {
     "WEBHOOK_VERIFY_TOKEN": "change-me",
     "TIMEZONE": "Asia/Tashkent",
     "CLAUDE_MODEL": "claude-sonnet-5-5",
+    "WHISPER_MODEL": "base",
 }
 
 

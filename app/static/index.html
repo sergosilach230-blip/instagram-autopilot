@@ -62,15 +62,15 @@
       <label class="muted">Голосовые ответы</label>
       <select id="voice-mode">
         <option value="off">Только текстом</option>
-        <option value="mirror">Голосом, если клиент прислал голосовое</option>
+        <option value="mirror">Голосом, если клиент прислал голосовое (бесплатно)</option>
         <option value="always">Всегда голосом</option>
       </select>
       <div id="rules"></div>
       <button class="ghost" onclick="addRule()">+ Правило</button>
       <label class="muted">Ответ, если ничего не подошло</label>
       <textarea id="default-reply" rows="3"></textarea>
-      <label class="row"><input id="ai-enabled" type="checkbox"> Отвечать с помощью ИИ, если правило не подошло</label>
-      <label class="row"><input id="booking-agent" type="checkbox"> ИИ-администратор: сам записывает клиентов в календарь</label>
+      <label class="row"><input id="ai-enabled" type="checkbox"> Отвечать с помощью ИИ, если правило не подошло (💰 платно)</label>
+      <label class="row"><input id="booking-agent" type="checkbox"> ИИ-администратор вместо сценария записи (💰 платно). Выключено — бот записывает бесплатно по кнопкам</label>
       <label class="muted">Кодовые слова в комментариях → бот пишет человеку в директ (через запятую)</label>
       <input id="comment-kw">
       <label class="muted">Что написать в директ после комментария</label>

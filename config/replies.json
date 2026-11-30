@@ -34,7 +34,7 @@
   "default_reply": "Здравствуйте! Спасибо за сообщение 🙌 Мастер ответит вам в ближайшее время.",
   "default_cooldown_hours": 12,
   "voice_mode": "mirror",
-  "booking_agent": true,
+  "booking_agent": false,
   "comment_keywords": [
     "запись",
     "записаться",

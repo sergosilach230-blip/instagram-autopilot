@@ -4,7 +4,7 @@ import hmac
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from . import accounts, ai, attribution, booking, db, instagram, settings, voice
+from . import accounts, ai, attribution, booking, booking_flow, db, instagram, settings, voice
 
 log = logging.getLogger("dm")
 REPLIES_FILE = settings.CONFIG_DIR / "replies.json"
@@ -37,29 +37,35 @@ def _recently_answered(sender: str, hours: int) -> bool:
 
 
 def choose_reply(sender: str, text: str, is_voice: bool = False, acc: dict | None = None) -> tuple[str, str]:
+    reply, source, _ = choose_reply_key(sender, text, is_voice, acc)
+    return reply, source
+
+
+def choose_reply_key(sender: str, text: str, is_voice: bool = False, acc: dict | None = None) -> tuple[str, str, str]:
+    """(ответ, откуда ответ, ключ для записанного голосового)"""
     cfg = load_rules()
     if not cfg.get("enabled", True):
-        return "", "skipped"
+        return "", "skipped", ""
     low = text.lower()
-    for rule in cfg.get("rules", []):
+    for i, rule in enumerate(cfg.get("rules", [])):
         if any(k.lower() in low for k in rule.get("keywords", []) if k):
-            return rule["reply"], "rule"
+            return rule["reply"], "rule", f"rule:{i}"
     if cfg.get("ai_enabled") and ai.available() and text:
         try:
             instr = cfg.get("ai_instructions", "")
             if acc:
                 instr += f"\nТы отвечаешь от имени страницы «{acc['name']}» ({acc.get('topic') or ''})."
-            return ai.dm_reply(instr, text, voice=is_voice), "ai"
+            return ai.dm_reply(instr, text, voice=is_voice), "ai", ""
         except Exception as e:
             log.error("ИИ не ответил: %s", e)
     if _recently_answered(sender, cfg.get("default_cooldown_hours", 12)):
-        return "", "skipped"
-    return cfg.get("default_reply", ""), "default"
+        return "", "skipped", ""
+    return cfg.get("default_reply", ""), "default", "default"
 
 
 def want_voice_reply(client_sent_voice: bool) -> bool:
     mode = load_rules().get("voice_mode", "mirror")  # off | mirror | always
-    return voice.can_speak() and (mode == "always" or (mode == "mirror" and client_sent_voice))
+    return (voice.can_speak() or bool(voice.clips())) and (mode == "always" or (mode == "mirror" and client_sent_voice))
 
 
 def _audio_url(msg: dict) -> str:
@@ -94,30 +100,39 @@ def handle_event(event: dict, entry_id: str = "") -> None:
         return
 
     cfg = load_rules()
-    use_agent = (cfg.get("enabled", True) and cfg.get("booking_agent", True) and acc.get("booking_enabled", 1)
-                 and ai.available() and text)
-    if use_agent:
+    payload = (msg.get("quick_reply") or {}).get("payload", "")
+    quick, key = [], ""
+    if not cfg.get("enabled", True):
+        reply, source = "", "skipped"
+    elif cfg.get("booking_agent") and ai.available() and text:  # ИИ-администратор (платно, по желанию)
         try:
             reply, source = booking.agent_reply(acc, sender, text, cfg.get("ai_instructions", ""), is_voice), "ai"
         except Exception as e:
             log.error("ИИ-администратор не ответил: %s", e)
-            reply, source = choose_reply(sender, text, is_voice, acc)
-    else:
-        reply, source = choose_reply(sender, text, is_voice, acc) if text else ("", "skipped")
-    if is_voice and not text:  # голосовое без расшифровки
-        reply, source = load_rules().get("default_reply", ""), "default"
+            reply, source, key = choose_reply_key(sender, text, is_voice, acc)
+    elif acc.get("booking_enabled", 1) and (booking_flow.active(acc, sender) or booking_flow.wants(text, payload)):
+        reply, quick = booking_flow.handle(acc, sender, text, payload, is_voice)  # запись по сценарию (бесплатно)
+        source, key = "booking", ("booked" if "Записали вас" in reply else "")
+    elif text:
+        reply, source, key = choose_reply_key(sender, text, is_voice, acc)
+    else:  # голосовое, которое не удалось распознать
+        reply, source, key = cfg.get("default_reply", ""), "default", "default"
 
     voiced = False
     if reply:
         try:
             if want_voice_reply(is_voice):
-                try:
-                    instagram.send_audio(acc, sender, voice.speak(reply))
+                audio = voice.clip_url(key) if key else ""
+                if not audio and not quick:
+                    try:
+                        audio = voice.speak(reply)
+                    except Exception as e:
+                        log.error("Не озвучил ответ: %s", e)
+                if audio:
+                    instagram.send_audio(acc, sender, audio)
                     voiced = True
-                except Exception as e:
-                    log.error("Не озвучил ответ, отправлю текстом: %s", e)
-            if not voiced:
-                instagram.send_message(acc, sender, reply)
+            if not voiced or quick or source == "booking":  # кнопки и подтверждения записи всегда текстом
+                instagram.send_message(acc, sender, reply, quick)
         except Exception as e:
             source, reply = "error", f"Ошибка отправки: {e}"
     db.execute("INSERT INTO messages(account_id, sender_id, text, reply, source, voice, voice_reply) "

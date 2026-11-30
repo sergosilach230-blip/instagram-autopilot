@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import threading
+import tempfile
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,7 @@ MAX_BOT_FILE = 20 * 1024 * 1024  # Telegram отдаёт ботам файлы �
 URL_RE = re.compile(r"https?://\S+")
 CHATS_FILE = settings.DATA_DIR / "chats.json"
 WAITING_CAPTION: dict[int, int] = {}  # user_id -> draft_id
+PENDING_CLIP: dict[int, Path] = {}     # user_id -> записанное голосовое, ждёт выбора ответа
 
 HELP = """👋 Я автопилот Instagram.
 
@@ -35,6 +37,7 @@ HELP = """👋 Я автопилот Instagram.
 
 Команды: /bookings /pages /plan /queue /groups /report /week /ideas
 📅 Спросите: «сколько записей с hair couture» — покажу, с каких публикаций пришли клиенты.
+🎤 Ваш голос в директе: запишите мне голосовое (например, про цены) — я спрошу, на какой вопрос им отвечать. Бесплатно.
 ✂️ Сторис из исходников: пришлите видео с подписью «сторис», или ответьте «нарежь сторис» на видео, или «сделай сторис из всех видео». Можно сделать отдельный чат «📦 Исходники».
 
 📤 Старые видео из группы (до моего подключения) Telegram мне не показывает — перешлите их мне в личку.
@@ -485,6 +488,16 @@ def handle_callback(cb: dict) -> None:
         _api("answerCallbackQuery", json={"callback_query_id": cb["id"]})
     except Exception:
         pass
+    if data.startswith("vclip:"):
+        src = PENDING_CLIP.pop(cb["from"]["id"], None)
+        if not src:
+            send(chat_id, "Пришлите голосовое ещё раз.")
+            return
+        key = data[6:]
+        voice.set_clip(key, src)
+        send(chat_id, f"🎤 Сохранил! Теперь на «{_clip_title(key)}» бот будет отвечать вашим голосом "
+                      "(если клиент прислал голосовое или включено «Всегда голосом»).")
+        return
     if data.startswith("role:"):
         role = data.split(":")[1]
         set_chat_role(chat_id, role, cb["message"]["chat"].get("title", ""))
@@ -550,6 +563,33 @@ def handle_command(chat_id: int, text: str) -> None:
     elif cmd == "/ideas":
         send(chat_id, "💡 Думаю над идеями…")
         threading.Thread(target=lambda: send(chat_id, "💡 Что снимать дальше:\n\n" + analytics.advice())).start()
+
+
+def _clip_title(key: str) -> str:
+    from . import dm
+    if key.startswith("rule:"):
+        rules = dm.load_rules().get("rules", [])
+        i = int(key[5:])
+        return (", ".join(rules[i].get("keywords", [])[:2]) if i < len(rules) else key)
+    return {"default": "Общий ответ", "booked": "Подтверждение записи"}.get(key, key)
+
+
+def ask_clip_target(chat_id: int, user_id: int, f: dict) -> None:
+    from . import dm
+    try:
+        info = _api("getFile", json={"file_id": f["file_id"]})
+        url = f"https://api.telegram.org/file/bot{settings.get('TELEGRAM_BOT_TOKEN')}/{info['file_path']}"
+        path = Path(tempfile.mkdtemp()) / "clip.ogg"
+        path.write_bytes(httpx.get(url, timeout=120).content)
+    except Exception as e:
+        send(chat_id, f"⚠️ {e}")
+        return
+    PENDING_CLIP[user_id] = path
+    rules = dm.load_rules().get("rules", [])
+    rows = [[{"text": f"🗣 {_clip_title(f'rule:{i}')}", "callback_data": f"vclip:rule:{i}"}] for i in range(len(rules))]
+    rows += [[{"text": "🗣 Общий ответ", "callback_data": "vclip:default"}],
+             [{"text": "🗣 Подтверждение записи", "callback_data": "vclip:booked"}]]
+    send(chat_id, "🎤 На какой вопрос клиентов отвечать этим голосовым?", rows)
 
 
 def handle_ref(chat_id: int, msg_id: int, f: dict | None, text: str) -> None:
@@ -642,6 +682,9 @@ def handle_update(u: dict) -> None:
         is_admin = True
     if not is_admin:
         send(chat_id, f"Нет доступа. Ваш ID: {user_id} — добавьте его в настройках панели.")
+        return
+    if m.get("voice") or m.get("audio"):  # хозяин записал своё голосовое для ответов клиентам
+        ask_clip_target(chat_id, user_id, m.get("voice") or m.get("audio"))
         return
     if user_id in WAITING_CAPTION and m.get("text") and not text.startswith("/"):
         did = WAITING_CAPTION.pop(user_id)

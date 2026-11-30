@@ -65,8 +65,11 @@ def _send(acc: dict, recipient_id: str, message: dict) -> None:
     _check(r)
 
 
-def send_message(acc: dict, recipient_id: str, text: str) -> None:
-    _send(acc, recipient_id, {"text": text})
+def send_message(acc: dict, recipient_id: str, text: str, quick_replies: list | None = None) -> None:
+    msg = {"text": text}
+    if quick_replies:
+        msg["quick_replies"] = quick_replies
+    _send(acc, recipient_id, msg)
 
 
 def private_reply(acc: dict, comment_id: str, text: str) -> None:

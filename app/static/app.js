@@ -147,7 +147,7 @@ async function loadRules() {
   $("default-reply").value = RULES.default_reply;
   $("ai-instr").value = RULES.ai_instructions;
   $("voice-mode").value = RULES.voice_mode || "mirror";
-  $("booking-agent").checked = RULES.booking_agent !== false;
+  $("booking-agent").checked = !!RULES.booking_agent;
   $("comment-kw").value = (RULES.comment_keywords || []).join(", ");
   $("comment-text").value = RULES.comment_dm_text || "";
   renderRules();
