@@ -28,7 +28,7 @@ def save(data: dict) -> dict:
     init()
     pages = set(data.get("replace_pages") or [])
     pages |= {a.get("page", "") for a in data.get("ads", [])} | {c.get("page", "") for c in data.get("clients", [])}
-    for p in pages:
+    for p in pages:  # полная замена: в файле все периоды сразу
         if data.get("ads") is not None:
             db.execute("DELETE FROM ad_stats WHERE page=?", (p,))
         if data.get("clients") is not None:
@@ -36,7 +36,7 @@ def save(data: dict) -> dict:
     for a in data.get("ads") or []:
         db.execute("INSERT INTO ad_stats(period, page, ad, campaign, goal, conversations, spend, impressions, reach, "
                    "status, views) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                   (data.get("period", ""), a.get("page", ""), a.get("ad", ""), a.get("campaign", ""),
+                   (a.get("period") or data.get("period", ""), a.get("page", ""), a.get("ad", ""), a.get("campaign", ""),
                     a.get("goal", ""), int(a.get("conversations") or 0), float(a.get("spend") or 0),
                     int(a.get("impressions") or 0), int(a.get("reach") or 0), a.get("status", ""),
                     int(a.get("views") or 0)))
@@ -62,8 +62,24 @@ def _money(x: float) -> str:
     return f"{x:,.2f} $".replace(",", " ")
 
 
+MONTH_NUM = {"Январь": "01", "Февраль": "02", "Март": "03", "Апрель": "04", "Май": "05", "Июнь": "06", "Июль": "07",
+             "Август": "08", "Сентябрь": "09", "Октябрь": "10", "Ноябрь": "11", "Декабрь": "12"}
+
+
+def _latest(d: dict) -> dict:
+    """Оставляет последний период (месяц) — для краткого отчёта в боте"""
+    periods = [a["period"] for a in d["ads"] if a["period"]]
+    if not periods:
+        return d
+    per = periods[-1] if len(set(periods)) == 1 else sorted(set(periods), key=lambda p: (p.split()[-1], MONTH_NUM.get(p.split()[0], "")))[-1]
+    mm = MONTH_NUM.get(per.split()[0])
+    return {"ads": [a for a in d["ads"] if a["period"] == per],
+            "clients": [c for c in d["clients"] if not mm or (c["date"] or "")[5:7] == mm],
+            "pages": d["pages"]}
+
+
 def summary_text() -> str:
-    d = get()
+    d = _latest(get())
     if not d["ads"] and not d["clients"]:
         return "📣 Отчёта по рекламе пока нет. Попросите Claude собрать его из рекламного кабинета."
     by = defaultdict(lambda: {"conv": 0, "spend": 0.0, "conv_spend": 0.0, "status": set()})
@@ -99,7 +115,7 @@ def summary_text() -> str:
 
 
 def page_text(page: str) -> str:
-    d = get(page)
+    d = _latest(get(page))
     lines = [f"📣 {page}"]
     for a in d["ads"]:
         if a["goal"] == "Переписки":
@@ -120,7 +136,7 @@ def page_text(page: str) -> str:
             for c in cs[:40]:
                 mark = "✅" if c["booked"] else ("📞" if c["phone"] else "💬")
                 who = c["name"] + (f" (@{c['username']})" if c["username"] and c["username"] != c["name"] else "")
-                lines.append(f"{mark} {who} — {c['date']}" + (f", {c['phone']}" if c["phone"] else ""))
+                lines.append(f"{mark} {who} — {'.'.join(reversed((c['date'] or '').split('-')[1:]))}" + (f", {c['phone']}" if c["phone"] else ""))
             if len(cs) > 40:
                 lines.append(f"…и ещё {len(cs) - 40}")
     lines.append("\n✅ записан  📞 оставил телефон  💬 только спросил")

@@ -212,9 +212,14 @@ async function loadAds() {
   const d = await api("/api/ads/report").catch(() => null);
   const box = $("ads");
   if (!d || (!d.ads.length && !d.clients.length)) { box.innerHTML = `<p class="muted">Отчёта пока нет</p>`; return; }
-  const period = d.ads[0] ? d.ads[0].period : "";
-  box.innerHTML = (period ? `<p class="muted">${esc(period)}</p>` : "") + d.pages.map((page) => {
-    const ads = d.ads.filter((a) => a.page === page), cl = d.clients.filter((c) => c.page === page);
+  const periods = [...new Set(d.ads.map((a) => a.period).filter(Boolean))];
+  const sel = window.ADS_PERIOD && periods.includes(window.ADS_PERIOD) ? window.ADS_PERIOD : (periods[periods.length - 1] || "");
+  const MONTHS = { "Январь": "01", "Февраль": "02", "Март": "03", "Апрель": "04", "Май": "05", "Июнь": "06", "Июль": "07", "Август": "08", "Сентябрь": "09", "Октябрь": "10", "Ноябрь": "11", "Декабрь": "12" };
+  const inPeriod = (c) => !sel || !MONTHS[sel.split(" ")[0]] || (c.date || "").slice(5, 7) === MONTHS[sel.split(" ")[0]];
+  const head = periods.length > 1 ? `<select onchange="window.ADS_PERIOD=this.value;loadAds()">${periods.map((p) => `<option ${p === sel ? "selected" : ""}>${esc(p)}</option>`).join("")}</select>` : (sel ? `<p class="muted">${esc(sel)}</p>` : "");
+  box.innerHTML = head + d.pages.map((page) => {
+    const ads = d.ads.filter((a) => a.page === page && (!sel || a.period === sel)), cl = d.clients.filter((c) => c.page === page && inPeriod(c));
+    if (!ads.length && !cl.length) return "";
     const conv = ads.reduce((s, a) => s + a.conversations, 0), spend = ads.reduce((s, a) => s + a.spend, 0);
     const convSpend = ads.filter((a) => a.goal === "Переписки").reduce((s, a) => s + a.spend, 0);
     const stopped = ads.some((a) => /оплат/.test(a.status));
@@ -224,7 +229,7 @@ async function loadAds() {
       <span class="muted">клиентов из рекламы: ${cl.filter((c) => !/без пометки/.test(c.ad)).length}, телефон: ${cl.filter((c) => c.phone).length}, записаны: ${cl.filter((c) => c.booked).length}</span></summary>
       ${ads.map((a) => `<div class="muted">• ${esc(a.ad)} (${esc(a.campaign)}): ${a.goal === "Переписки" ? a.conversations + " переписок, " : esc(a.goal.toLowerCase()) + ", "}${money(a.spend)} — ${esc(a.status)}</div>`).join("")}
       ${Object.entries(groups).sort((x, y) => y[1].length - x[1].length).map(([ad, cs]) => `<details style="margin-top:6px"><summary>🔹 ${esc(ad)} — ${cs.length} чел., записаны ${cs.filter((c) => c.booked).length}</summary>
-        ${cs.map((c) => `<div>${c.booked ? "✅" : c.phone ? "📞" : "💬"} ${esc(c.name)} — ${esc(c.date)}${c.phone ? ", " + esc(c.phone) : ""}</div>`).join("")}</details>`).join("")}
+        ${cs.map((c) => `<div>${c.booked ? "✅" : c.phone ? "📞" : "💬"} ${esc(c.name)} — ${esc((c.date || "").split("-").reverse().slice(0, 2).join("."))}${c.phone ? ", " + esc(c.phone) : ""}</div>`).join("")}</details>`).join("")}
     </details>`;
   }).join("") + `<p class="muted">✅ записан · 📞 оставил телефон · 💬 только спросил</p>`;
 }
