@@ -489,7 +489,8 @@ async def put_settings(request: Request):
 # ---------- Оформление ----------
 @app.get("/api/theme")
 def get_theme():
-    return json.loads(THEME_FILE.read_text(encoding="utf-8"))
+    f = THEME_FILE if THEME_FILE.exists() else THEME_FILE.with_name("theme.default.json")
+    return json.loads(f.read_text(encoding="utf-8"))
 
 
 @app.put("/api/theme", dependencies=[Depends(auth)])

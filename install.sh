@@ -15,7 +15,13 @@ if ! command -v docker >/dev/null; then curl -fsSL https://get.docker.com | sh; 
 systemctl enable --now docker >/dev/null 2>&1 || true
 
 echo "==> Скачиваю приложение…"
-if [ -d "$DIR/.git" ]; then git -C "$DIR" pull --ff-only; else git clone "$REPO" "$DIR"; fi
+if [ -d "$DIR/.git" ]; then
+  # тема сайта хранится на сервере и не должна мешать обновлению
+  git -C "$DIR" checkout -- config/theme.json 2>/dev/null || true
+  git -C "$DIR" pull --ff-only
+else
+  git clone "$REPO" "$DIR"
+fi
 cd "$DIR"
 
 if [ ! -f .env ]; then
