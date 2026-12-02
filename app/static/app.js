@@ -284,8 +284,74 @@ async function saveSettings() {
 }
 
 // ---------- Записи ----------
+// ---------- Все записавшиеся: бот + вручную + реклама ----------
+let BOOK_ROWS = [], BOOK_FILTER = "booked", SHEET_FILTER = "booked";
+const RU_MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+const dayLabel = (iso) => { const [y, m, d] = (iso || "").split("-"); return d ? `${+d} ${RU_MONTHS[+m - 1]} ${y}` : "Без даты"; };
+const STATUS_ICON = { booked: "✅", phone: "📞" };
+const STATUS_TXT = { booked: "Записан", phone: "Оставил телефон" };
+const fromLabel = (r) => /без пометки/.test(r.from || "") ? "не с рекламы" : (r.from || r.how);
+function telLink(p) {
+  const d = String(p || "").replace(/\D/g, "");
+  if (!d) return "";
+  const full = d.length === 9 ? "+998" + d : "+" + d;
+  return `<a href="tel:${full}">${esc(full)}</a>`;
+}
+async function collectBookRows() {
+  const accId = +($("book-acc").value || 0);
+  const accName = accId ? (ACCS.find((a) => a.id === accId) || {}).name : "";
+  const [b, ads] = await Promise.all([
+    api(`/api/bookings?account_id=${accId}&limit=100000`),
+    api("/api/ads/report").catch(() => ({ clients: [] }))]);
+  const rows = b.recent.map((x) => ({ date: (x.created_at || "").slice(0, 10), name: x.client_name, phone: x.phone,
+    page: x.account, from: x.source || "", visit: (x.start_at || "").slice(0, 16).replace("T", " "), service: x.service,
+    status: "booked", how: x.created_by === "manual" ? "вручную" : "бот" }));
+  (ads.clients || []).filter((c) => (c.booked || c.phone) && (!accName || c.page === accName)).forEach((c) => rows.push({
+    date: c.date || "", name: c.name, phone: c.phone, page: c.page, from: c.ad, visit: "", service: "",
+    status: c.booked ? "booked" : "phone", how: "реклама" }));
+  rows.sort((x, y) => (y.date || "").localeCompare(x.date || ""));
+  BOOK_ROWS = rows;
+  return b;
+}
+function chipsHtml(cur, fn) {
+  const n = (f) => BOOK_ROWS.filter((r) => f === "all" || r.status === f).length;
+  return [["booked", "✅ Записаны"], ["phone", "📞 Телефон"], ["all", "Все"]].map(([f, t]) =>
+    `<button class="chip ${cur === f ? "active" : ""}" onclick="${fn}('${f}')">${t} · ${n(f)}</button>`).join("");
+}
+function setBookFilter(f) { BOOK_FILTER = f; renderBookDays(); }
+function renderBookDays() {
+  $("book-chips").innerHTML = chipsHtml(BOOK_FILTER, "setBookFilter");
+  const rows = BOOK_ROWS.filter((r) => BOOK_FILTER === "all" || r.status === BOOK_FILTER);
+  if (!rows.length) { $("book-days").innerHTML = `<p class="muted">Пока никого.</p>`; return; }
+  const days = {};
+  rows.forEach((r) => (days[r.date] = days[r.date] || []).push(r));
+  $("book-days").innerHTML = Object.entries(days).map(([d, rs]) => `<div class="day">
+    <div class="day-head">${dayLabel(d)} <span>${rs.length}</span></div>
+    ${rs.map((r) => `<div class="msg"><div>${STATUS_ICON[r.status]} <b><bdi>${esc(r.name || "Без имени")}</bdi></b>${r.phone ? " · " + telLink(r.phone) : ""}</div>
+      <div class="muted">${esc(r.page)} · ${esc(fromLabel(r))}${r.service ? " · " + esc(r.service) : ""}${r.visit ? " · визит " + esc(r.visit) : ""}</div></div>`).join("")}
+  </div>`).join("");
+}
+function setSheetFilter(f) { SHEET_FILTER = f; renderSheet(); }
+function renderSheet() {
+  const rows = BOOK_ROWS.filter((r) => SHEET_FILTER === "all" || r.status === SHEET_FILTER);
+  $("sheet-chips").innerHTML = chipsHtml(SHEET_FILTER, "setSheetFilter");
+  $("sheet-sub").textContent = `${$("book-acc").selectedOptions[0]?.textContent || ""} · строк: ${rows.length}`;
+  $("sheet-table").innerHTML = `<thead><tr><th>Дата</th><th>Клиент</th><th>Телефон</th><th>Страница</th><th>Откуда пришёл</th><th>Статус</th><th>Визит</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr><td>${esc((r.date || "").split("-").reverse().join("."))}</td><td><bdi>${esc(r.name)}</bdi></td>
+      <td>${telLink(r.phone)}</td><td>${esc(r.page)}</td><td>${esc(fromLabel(r))}</td>
+      <td>${STATUS_ICON[r.status]} ${STATUS_TXT[r.status]}</td><td>${esc(r.visit)}</td></tr>`).join("")}</tbody>`;
+}
+async function openTable() {
+  if (!BOOK_ROWS.length) await collectBookRows();
+  renderSheet();
+  $("sheet").classList.remove("hidden");
+  document.body.style.overflow = "hidden";
+}
+function closeTable() { $("sheet").classList.add("hidden"); document.body.style.overflow = ""; }
+
 async function loadBookings() {
-  const r = await api(`/api/bookings?account_id=${$("book-acc").value || 0}`);
+  const r = await collectBookRows();
+  renderBookDays();
   $("book-kpis").innerHTML = [["Всего", r.total], ["Записал бот", r.by_bot], ["Через голосовые", r.via_voice]]
     .map(([k, v]) => `<div class="kpi"><b>${num(v)}</b><span>${k}</span></div>`).join("");
   $("book-since").textContent = r.automation_start ? `Автоматизация записывает с ${r.automation_start.slice(0, 10)}` : "";
@@ -294,7 +360,7 @@ async function loadBookings() {
     ${p.voice ? `<div class="muted">из них голосом: ${p.voice}</div>` : ""}
     ${p.url ? `<a href="${esc(p.url)}" target="_blank" style="color:var(--accent);font-size:13px">Открыть публикацию</a>` : ""}</div>`).join("")
     : `<p class="muted">Записей пока нет.</p>`;
-  $("book-list").innerHTML = r.recent.map((b) => `<div class="msg">
+  $("book-list").innerHTML = r.recent.slice(0, 50).map((b) => `<div class="msg">
     <div>👤 ${esc(b.client_name)} ${esc(b.phone)} · ${esc(b.service)}</div>
     <div class="muted">📅 ${new Date(b.start_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })} · ${esc(b.account)} · ${esc(b.source)} ${b.via_voice ? "· 🎤" : ""} ${b.created_by === "manual" ? "· вручную" : ""}</div>
     <button class="small danger" data-admin style="margin-top:6px" onclick="cancelBooking(${b.id})">Отменить</button></div>`).join("") || `<p class="muted">—</p>`;

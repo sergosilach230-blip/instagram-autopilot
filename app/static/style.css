@@ -133,3 +133,42 @@ input[type=file]::file-selector-button {
   h1 { font-size: 26px; letter-spacing: 2.5px; }
   #tagline { font-size: 10px; letter-spacing: 1.8px; }
 }
+
+/* Записи по датам и таблица, которая открывается на сайте */
+.chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 4px 0 10px; }
+.chips::-webkit-scrollbar { display: none; }
+button.chip {
+  flex: 0 0 auto; width: auto; padding: 8px 12px; font-size: 12px; letter-spacing: .3px; text-transform: none;
+  background: var(--card); color: var(--text); border: 1px solid var(--line); font-weight: 500;
+}
+button.chip.active { background: var(--text); color: var(--bg); border-color: var(--text); }
+.day { margin-top: 10px; }
+.day-head {
+  display: flex; justify-content: space-between; align-items: baseline; padding: 6px 0 2px;
+  font-family: var(--serif); font-size: 19px; font-weight: 600; border-bottom: 1px solid var(--line);
+}
+.day-head span { font-family: var(--font); font-size: 12px; color: var(--muted); font-weight: 500; }
+.sheet {
+  position: fixed; inset: 0; z-index: 30; background: var(--bg); display: flex; flex-direction: column;
+  padding: 16px 12px calc(16px + env(safe-area-inset-bottom));
+}
+.sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.sheet-head button.small { width: 40px; height: 40px; padding: 0; font-size: 16px; margin: 0; flex: 0 0 auto; }
+.sheet-body {
+  flex: 1; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+  -webkit-overflow-scrolling: touch;
+}
+.sheet table { border-collapse: collapse; font-size: 13px; min-width: 980px; width: 100%; }
+.sheet td:nth-child(2) { min-width: 150px; }
+.sheet td:nth-child(5) { min-width: 260px; }
+.sheet td:nth-child(6), .sheet td:nth-child(7) { white-space: nowrap; }
+.sheet th {
+  position: sticky; top: 0; background: var(--text); color: var(--bg); text-align: left; font-weight: 600;
+  font-size: 11px; letter-spacing: .6px; text-transform: uppercase; padding: 10px 8px; white-space: nowrap;
+}
+.sheet td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.sheet tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--bg) 45%, var(--card)); }
+.sheet td:first-child, .sheet td:nth-child(3) { white-space: nowrap; }
+.sheet th:first-child, .sheet td:first-child { position: sticky; left: 0; z-index: 1; }
+.sheet td:first-child { background: var(--card); }
+.sheet th:first-child { z-index: 2; }

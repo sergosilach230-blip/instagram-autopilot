@@ -370,8 +370,8 @@ def get_references(u: dict = Depends(who)):
 
 # ---------- Записи клиентов ----------
 @app.get("/api/bookings")
-def get_bookings(account_id: int = 0, days: int = 3650, u: dict = Depends(who)):
-    return booking.report(_scope(u, account_id), days)
+def get_bookings(account_id: int = 0, days: int = 3650, limit: int = 50, u: dict = Depends(who)):
+    return booking.report(_scope(u, account_id), days, limit=min(max(limit, 1), 100000))
 
 
 @app.get("/api/bookings/slots", dependencies=[Depends(auth)])
