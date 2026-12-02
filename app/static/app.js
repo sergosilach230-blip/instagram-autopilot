@@ -290,7 +290,7 @@ const RU_MONTHS = ["января", "февраля", "марта", "апреля
 const dayLabel = (iso) => { const [y, m, d] = (iso || "").split("-"); return d ? `${+d} ${RU_MONTHS[+m - 1]} ${y}` : "Без даты"; };
 const STATUS_ICON = { booked: "✅", phone: "📞" };
 const STATUS_TXT = { booked: "Записан", phone: "Оставил телефон" };
-const fromLabel = (r) => /без пометки/.test(r.from || "") ? "не с рекламы" : (r.from || r.how);
+const fromLabel = (r) => /без пометки|Написал сам/.test(r.from || "") ? "Написал сам (не с рекламы)" : (r.from || r.how);
 function telLink(p) {
   const d = String(p || "").replace(/\D/g, "");
   if (!d) return "";
@@ -355,10 +355,21 @@ async function loadBookings() {
   $("book-kpis").innerHTML = [["Всего", r.total], ["Записал бот", r.by_bot], ["Через голосовые", r.via_voice]]
     .map(([k, v]) => `<div class="kpi"><b>${num(v)}</b><span>${k}</span></div>`).join("");
   $("book-since").textContent = r.automation_start ? `Автоматизация записывает с ${r.automation_start.slice(0, 10)}` : "";
-  $("book-pubs").innerHTML = r.by_publication.length ? r.by_publication.map((p) => `<div class="msg">
-    <div><b>${p.count}</b> зап. · ${esc(p.account)} · ${esc(p.label)}</div>
-    ${p.voice ? `<div class="muted">из них голосом: ${p.voice}</div>` : ""}
-    ${p.url ? `<a href="${esc(p.url)}" target="_blank" style="color:var(--accent);font-size:13px">Открыть публикацию</a>` : ""}</div>`).join("")
+  // Публикации и объявления: записи бота + клиенты из переписок (реклама и «написал сам»)
+  const pubs = {};
+  r.by_publication.forEach((p) => { pubs[p.account + "|" + p.label] = { page: p.account, label: p.label, booked: p.count, phone: 0, voice: p.voice, url: p.url, names: [] }; });
+  BOOK_ROWS.filter((x) => x.how === "реклама").forEach((x) => {
+    const k = x.page + "|" + fromLabel(x);
+    const g = pubs[k] = pubs[k] || { page: x.page, label: fromLabel(x), booked: 0, phone: 0, voice: 0, url: "", names: [] };
+    g[x.status === "booked" ? "booked" : "phone"]++;
+    g.names.push(x);
+  });
+  const list = Object.values(pubs).sort((a, b) => b.booked - a.booked || b.phone - a.phone);
+  $("book-pubs").innerHTML = list.length ? list.map((p) => `<details class="msg"><summary>
+      Записались: <b>${p.booked}</b>${p.phone ? ` · 📞 телефон: ${p.phone}` : ""}<br>
+      <span class="muted">${esc(p.page)} · ${esc(p.label)}${p.voice ? ` · голосом: ${p.voice}` : ""}</span></summary>
+      ${p.names.map((x) => `<div>${STATUS_ICON[x.status]} <bdi>${esc(x.name)}</bdi> — ${esc((x.date || "").split("-").reverse().slice(0, 2).join("."))}${x.phone ? " · " + telLink(x.phone) : ""}</div>`).join("")}
+      ${p.url ? `<a href="${esc(p.url)}" target="_blank" style="font-size:13px">Открыть публикацию</a>` : ""}</details>`).join("")
     : `<p class="muted">Записей пока нет.</p>`;
   $("book-list").innerHTML = r.recent.slice(0, 50).map((b) => `<div class="msg">
     <div>👤 ${esc(b.client_name)} ${esc(b.phone)} · ${esc(b.service)}</div>
