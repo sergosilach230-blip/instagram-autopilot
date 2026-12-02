@@ -1,14 +1,14 @@
 {
-  "brand_name": "PERM MEN",
-  "tagline": "Автопилот Instagram",
-  "font": "Inter, system-ui, sans-serif",
-  "radius": "16px",
+  "brand_name": "HAIR COUTURE",
+  "tagline": "Esthetic Salon · Premium Class",
+  "font": "\"Montserrat\", system-ui, sans-serif",
+  "radius": "18px",
   "colors": {
-    "bg": "#0f0f10",
-    "card": "#1b1b1e",
-    "text": "#f2f2f2",
-    "muted": "#9a9aa0",
-    "accent": "#c9a45c",
-    "danger": "#e5534b"
+    "bg": "#f5f0ea",
+    "card": "#ffffff",
+    "text": "#1c1917",
+    "muted": "#8c8178",
+    "accent": "#7a5a43",
+    "danger": "#b4463c"
   }
 }

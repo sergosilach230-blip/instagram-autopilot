@@ -1,65 +1,121 @@
+/* Стиль в духе @hair.couture.salon: светлый салон, кремовый фон, кофейный акцент, элегантный шрифт */
 :root {
-  --bg: #0f0f10; --card: #1b1b1e; --text: #f2f2f2; --muted: #9a9aa0;
-  --accent: #c9a45c; --danger: #e5534b; --radius: 16px; --font: system-ui, sans-serif;
+  --bg: #f5f0ea; --card: #ffffff; --text: #1c1917; --muted: #8c8178;
+  --accent: #7a5a43; --danger: #b4463c; --radius: 18px;
+  --font: "Montserrat", system-ui, sans-serif;
+  --serif: "Cormorant Garamond", Georgia, serif;
+  --line: color-mix(in srgb, var(--accent) 16%, transparent);
+  --shadow: 0 1px 2px rgba(60, 40, 25, .04), 0 8px 24px rgba(60, 40, 25, .06);
 }
-* { box-sizing: border-box; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 body {
-  margin: 0; padding: 16px 16px 40px; background: var(--bg); color: var(--text);
-  font-family: var(--font); max-width: 720px; margin-inline: auto;
+  margin: 0; padding: 18px 16px 48px; background: var(--bg); color: var(--text);
+  font-family: var(--font); font-size: 15px; line-height: 1.45; max-width: 720px; margin-inline: auto;
 }
-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-h1 { margin: 0; font-size: 24px; letter-spacing: .5px; }
-h2 { margin: 0 0 12px; font-size: 17px; }
+
+/* Шапка — как имя профиля салона */
+header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 6px 2px 16px; margin-bottom: 14px; border-bottom: 1px solid var(--line);
+}
+h1 {
+  margin: 0; font-family: var(--serif); font-weight: 500; font-size: 30px;
+  letter-spacing: 3px; text-transform: uppercase; line-height: 1.1;
+}
+#tagline { margin: 4px 0 0; font-size: 11px; letter-spacing: 2.5px; text-transform: uppercase; color: var(--muted); }
+h2 { margin: 0 0 12px; font-family: var(--serif); font-weight: 600; font-size: 22px; letter-spacing: .3px; }
 .muted { color: var(--muted); font-size: 13px; margin: 4px 0; }
 .hidden { display: none !important; }
-.card { background: var(--card); border-radius: var(--radius); padding: 16px; margin-bottom: 14px; }
-input, select, textarea {
-  width: 100%; padding: 12px; margin: 6px 0 10px; border-radius: calc(var(--radius) / 2);
-  border: 1px solid color-mix(in srgb, var(--muted) 40%, transparent);
-  background: var(--bg); color: var(--text); font: inherit; font-size: 16px;
+
+.card {
+  background: var(--card); border-radius: var(--radius); padding: 18px; margin-bottom: 14px;
+  border: 1px solid var(--line); box-shadow: var(--shadow);
 }
-input[type=checkbox] { width: auto; margin: 0 8px 0 0; }
+
+/* Поля */
+input, select, textarea {
+  width: 100%; padding: 12px 14px; margin: 6px 0 10px; border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--muted) 35%, transparent);
+  background: color-mix(in srgb, var(--bg) 55%, var(--card)); color: var(--text);
+  font: inherit; font-size: 16px; outline: none; transition: border-color .15s, box-shadow .15s;
+}
+input:focus, select:focus, textarea:focus {
+  border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+input[type=checkbox] { width: auto; margin: 0 8px 0 0; accent-color: var(--accent); }
 input[type=color] { padding: 2px; height: 42px; }
 .row { display: flex; align-items: center; margin: 8px 0; }
+
+/* Кнопки */
 button {
-  width: 100%; padding: 13px; border: 0; border-radius: calc(var(--radius) / 2);
-  background: var(--accent); color: var(--bg); font: inherit; font-weight: 600; font-size: 16px;
+  width: 100%; padding: 14px; border: 0; border-radius: 99px; cursor: pointer;
+  background: var(--accent); color: #fff; font: inherit; font-weight: 600; font-size: 14px;
+  letter-spacing: 1.2px; text-transform: uppercase; transition: opacity .15s, transform .1s;
 }
+button:active { transform: scale(.98); opacity: .9; }
 button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--accent); margin: 6px 0 12px; }
-button.small { width: auto; padding: 8px 12px; font-size: 14px; margin: 0 6px 0 0; }
+button.small { width: auto; padding: 8px 14px; font-size: 12px; margin: 0 6px 0 0; }
 button.danger { background: var(--danger); color: #fff; }
-nav { display: flex; gap: 8px; margin-bottom: 14px; position: sticky; top: 0; background: var(--bg); padding: 6px 0; }
-nav button { background: var(--card); color: var(--text); }
-nav button.active { background: var(--accent); color: var(--bg); }
-.pill { font-size: 12px; padding: 6px 10px; border-radius: 99px; background: var(--card); }
+
+/* Вкладки — как кружки «актуального» в профиле */
+nav {
+  display: flex; gap: 8px; margin: 0 -16px 16px; padding: 8px 16px; position: sticky; top: 0; z-index: 5;
+  background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px);
+  overflow-x: auto; scrollbar-width: none;
+}
+nav::-webkit-scrollbar { display: none; }
+nav button {
+  flex: 0 0 auto; width: auto; padding: 10px 16px; font-size: 12px; letter-spacing: 1px;
+  background: var(--card); color: var(--text); border: 1px solid var(--line);
+}
+nav button.active { background: var(--text); color: var(--bg); border-color: var(--text); }
+
+.pill {
+  font-size: 11px; padding: 6px 12px; border-radius: 99px; letter-spacing: .5px;
+  background: var(--card); border: 1px solid var(--line); color: var(--muted);
+}
+
+/* Посты */
 .post { display: flex; gap: 12px; }
-.post img, .post video { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; background: #000; }
+.post img, .post video { width: 76px; height: 76px; object-fit: cover; border-radius: 14px; background: #e9e1d8; }
 .post .info { flex: 1; min-width: 0; }
 .post p { margin: 2px 0; overflow-wrap: anywhere; }
-.st-published { color: #4caf50; } .st-error { color: var(--danger); } .st-scheduled, .st-publishing { color: var(--accent); }
-.rule { border-top: 1px solid color-mix(in srgb, var(--muted) 25%, transparent); padding-top: 10px; margin-top: 10px; }
-.msg { border-bottom: 1px solid color-mix(in srgb, var(--muted) 20%, transparent); padding: 8px 0; font-size: 14px; }
+.st-published { color: #5f8a5a; } .st-error { color: var(--danger); }
+.st-scheduled, .st-publishing, .st-pending { color: var(--accent); }
+
+.rule { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+.msg { border-bottom: 1px solid var(--line); padding: 10px 0; font-size: 14px; }
 .colors { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+
 #toast {
-  position: fixed; left: 16px; right: 16px; bottom: 20px; padding: 14px; text-align: center;
-  background: var(--text); color: var(--bg); border-radius: var(--radius); font-weight: 600;
+  position: fixed; left: 16px; right: 16px; bottom: 20px; padding: 14px; text-align: center; z-index: 20;
+  background: var(--text); color: var(--bg); border-radius: 99px; font-weight: 600; font-size: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .18);
 }
-nav button { padding: 11px 4px; font-size: 14px; }
+
 .between { justify-content: space-between; margin: 0 0 8px; }
 .between h2 { margin: 0; }
+
+/* Цифры */
 .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
-.kpi { background: var(--bg); border-radius: calc(var(--radius) / 2); padding: 10px; text-align: center; }
-.kpi b { display: block; font-size: 20px; }
-.kpi span { font-size: 12px; color: var(--muted); }
-.pre { white-space: pre-wrap; font-size: 14px; line-height: 1.45; }
+.kpi {
+  background: color-mix(in srgb, var(--bg) 70%, var(--card)); border-radius: 14px; padding: 12px 6px; text-align: center;
+}
+.kpi b { display: block; font-family: var(--serif); font-size: 26px; font-weight: 600; line-height: 1.1; }
+.kpi span { font-size: 11px; color: var(--muted); letter-spacing: .5px; }
+
+.pre { white-space: pre-wrap; font-size: 14px; line-height: 1.5; }
 .checks div { padding: 6px 0; font-size: 15px; }
-.top a { color: var(--accent); font-size: 13px; }
+.top a, a { color: var(--accent); }
+.top a { font-size: 13px; }
 audio { width: 100%; margin-top: 8px; }
-details summary { cursor: pointer; padding: 6px 0; }
-.st-pending { color: var(--accent); }
-nav { overflow-x: auto; scrollbar-width: none; }
-nav::-webkit-scrollbar { display: none; }
-nav button { flex: 0 0 auto; width: auto; padding: 11px 14px; }
+details { border-bottom: 1px solid var(--line); }
+details:last-child { border-bottom: 0; }
+details summary { cursor: pointer; padding: 10px 0; list-style-position: outside; }
+details summary::marker { color: var(--accent); }
 #tab-bookings > select, #tab-stats > select { margin-top: 0; }
 body.viewer [data-admin] { display: none !important; }
-.copy { font-size: 12px; word-break: break-all; background: var(--bg); padding: 8px; border-radius: 8px; margin: 4px 0; }
+.copy {
+  font-size: 12px; word-break: break-all; background: color-mix(in srgb, var(--bg) 70%, var(--card));
+  padding: 8px 10px; border-radius: 10px; margin: 4px 0;
+}
